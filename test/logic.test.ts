@@ -1,0 +1,47 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { dateFromName, videoDate } from '../src/media.ts';
+import { parseRange, resolveRange } from '../src/range.ts';
+import { createSession, passwordMatches, SESSION_SECONDS, sessionValid } from '../src/session.ts';
+
+test('byte ranges resolve to the exact bytes to send', () => {
+  const resolve = (h: string, size = 1000) => {
+    const r = parseRange(h);
+    return r && resolveRange(r, size);
+  };
+  assert.deepEqual(resolve('bytes=0-1'), { start: 0, end: 1 });
+  assert.deepEqual(resolve('bytes=900-'), { start: 900, end: 999 });
+  assert.deepEqual(resolve('bytes=900-5000'), { start: 900, end: 999 });
+  assert.deepEqual(resolve('bytes=-100'), { start: 900, end: 999 });
+  assert.deepEqual(resolve('bytes=-5000'), { start: 0, end: 999 });
+  assert.equal(resolve('bytes=1000-'), null);
+  assert.equal(resolve('bytes=-0'), null);
+  for (const whole of ['bytes=-', 'bytes=5-2', 'bytes=0-1,4-5', 'items=0-1']) assert.equal(resolve(whole), undefined);
+});
+
+test('sessions expire, resist tampering, and end when the password changes', async () => {
+  const now = Date.UTC(2027, 0, 1);
+  const token = await createSession('correct horse', now);
+  const [expiry, mac] = token.split('.') as [string, string];
+  assert.equal(await sessionValid(token, 'correct horse', now), true);
+  assert.equal(await sessionValid(token, 'correct horse', now + SESSION_SECONDS * 1000), false);
+  assert.equal(await sessionValid(`${Number(expiry) + 1}.${mac}`, 'correct horse', now), false);
+  assert.equal(await sessionValid(token, 'another password', now), false);
+  assert.equal(await sessionValid(undefined, 'correct horse', now), false);
+  assert.equal(await passwordMatches('correct horse', 'correct horse'), true);
+  assert.equal(await passwordMatches('', 'correct horse'), false);
+});
+
+test('capture dates keep the right zone', () => {
+  assert.equal(dateFromName('a/VID_20240131_123456.mp4'), '2024-01-31T12:34:56');
+  assert.equal(dateFromName('PXL_20240131_123456789.mp4'), '2024-01-31T12:34:56Z');
+  assert.equal(dateFromName('Screenshot 2024-01-31 12.34.56.png'), '2024-01-31T12:34:56');
+  assert.equal(dateFromName('20240231_123456.mp4'), undefined);
+  assert.equal(dateFromName('IMG_1234.MOV'), undefined);
+
+  const utc = { creation_time: '2024-01-31T03:34:56.000000Z' };
+  assert.equal(videoDate('IMG_1.MOV', { ...utc, 'com.apple.quicktime.creationdate': '2024-01-31T12:34:56+0900' }), '2024-01-31T12:34:56+09:00');
+  assert.equal(videoDate('20240131_123456.mp4', utc), '2024-01-31T12:34:56');
+  assert.equal(videoDate('clip.mp4', utc), '2024-01-31T03:34:56.000Z');
+  assert.equal(videoDate('clip.mp4', { creation_time: '1904-01-01T00:00:00Z' }), undefined);
+});

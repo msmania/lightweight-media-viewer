@@ -1,0 +1,157 @@
+import { contentType, dateFromName, DERIVED, INDEX_PREFIX, mediaType, thumbKey, viewKey, type IndexFile } from './media.ts';
+import { parseRange, resolveRange } from './range.ts';
+import { createSession, MIN_PASSWORD, passwordMatches, SESSION_SECONDS, sessionValid } from './session.ts';
+
+interface Env {
+  BUCKET: R2Bucket;
+  LOGIN_LIMIT: RateLimit;
+  APP_PASSWORD?: string;
+}
+
+const COOKIE = 'session';
+const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
+  Response.json(body, { status, headers: { 'cache-control': 'no-store', ...headers } });
+const cookie = (value: string, maxAge: number) =>
+  `${COOKIE}=${value}; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Lax`;
+
+export default {
+  async fetch(request, env) {
+    const { pathname } = new URL(request.url);
+    const password = env.APP_PASSWORD;
+    if (!password || password.length < MIN_PASSWORD) {
+      return json({ error: `Set the APP_PASSWORD secret to at least ${MIN_PASSWORD} characters.` }, 500);
+    }
+
+    if (pathname === '/api/login' && request.method === 'POST') return login(request, env, password);
+
+    const token = /(?:^|;\s*)session=([^;]*)/.exec(request.headers.get('cookie') ?? '')?.[1];
+    if (!(await sessionValid(token, password))) return json({ error: 'Not signed in' }, 401);
+
+    if (pathname === '/api/logout' && request.method === 'POST') {
+      return json({ ok: true }, 200, { 'set-cookie': cookie('', 0) });
+    }
+    if (request.method !== 'GET' && request.method !== 'HEAD') return json({ error: 'Method not allowed' }, 405);
+    if (pathname === '/api/items') return json(await listItems(env.BUCKET));
+
+    const m = /^\/media\/(thumb|view|original)\/(.+)$/.exec(pathname);
+    if (m) return serveMedia(request, env.BUCKET, m[1]!, m[2]!);
+    return json({ error: 'Not found' }, 404);
+  },
+} satisfies ExportedHandler<Env>;
+
+async function login(request: Request, env: Env, password: string): Promise<Response> {
+  const ip = request.headers.get('cf-connecting-ip') ?? 'unknown';
+  const { success } = await env.LOGIN_LIMIT.limit({ key: ip });
+  if (!success) return json({ error: 'Too many attempts. Wait a minute.' }, 429);
+  const body = await request.json<{ password?: unknown }>().catch(() => null);
+  if (typeof body?.password !== 'string' || !(await passwordMatches(body.password, password))) {
+    return json({ error: 'Wrong password' }, 401);
+  }
+  return json({ ok: true }, 200, { 'set-cookie': cookie(await createSession(password), SESSION_SECONDS) });
+}
+
+async function listAll(bucket: R2Bucket, prefix?: string): Promise<R2Object[]> {
+  const objects: R2Object[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await bucket.list({ prefix, cursor });
+    objects.push(...page.objects);
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
+  return objects;
+}
+
+/** The bucket decides what exists; the index files only add details to it. */
+async function listItems(bucket: R2Bucket) {
+  const [objects, indexObjects] = await Promise.all([listOriginals(bucket), listAll(bucket, INDEX_PREFIX)]);
+  // Names are timestamps, so later runs override earlier ones.
+  const files = await Promise.all(
+    indexObjects.map(async ({ key }) => (await bucket.get(key))?.json<IndexFile>().catch(() => {
+      console.error(`Ignoring unreadable index file ${key}`);
+      return undefined;
+    })),
+  );
+  const index = new Map(files.flatMap((f) => Object.entries(f ?? {})));
+
+  return objects.flatMap(({ key, size, uploaded }) => {
+    const type = mediaType(key);
+    if (!type) return [];
+    const known = index.get(key.normalize('NFC'));
+    const entry = known?.size === size ? known : undefined;
+    return {
+      key,
+      type,
+      size,
+      taken: entry?.taken ?? dateFromName(key) ?? uploaded.toISOString(),
+      width: entry?.width,
+      height: entry?.height,
+      duration: entry?.duration,
+      thumb: Boolean(entry),
+      view: entry?.view ?? false,
+    };
+  });
+}
+
+/** Lists everything except the generated files, which would triple the pages to read. */
+async function listOriginals(bucket: R2Bucket): Promise<R2Object[]> {
+  const root: R2Object[] = [];
+  const folders: string[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await bucket.list({ delimiter: '/', cursor });
+    root.push(...page.objects);
+    folders.push(...page.delimitedPrefixes.filter((p) => p !== DERIVED));
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
+  return root.concat(...(await Promise.all(folders.map((f) => listAll(bucket, f)))));
+}
+
+async function serveMedia(request: Request, bucket: R2Bucket, kind: string, encoded: string): Promise<Response> {
+  let original: string;
+  try {
+    original = decodeURIComponent(encoded);
+  } catch {
+    return json({ error: 'Bad path' }, 400);
+  }
+  if (original.startsWith(DERIVED) || !mediaType(original)) return json({ error: 'Not found' }, 404);
+  const key = kind === 'thumb' ? thumbKey(original) : kind === 'view' ? viewKey(original) : original;
+
+  const headers = new Headers({
+    'content-type': contentType(key)!,
+    'accept-ranges': 'bytes',
+    'cache-control': 'private, max-age=604800',
+    'x-content-type-options': 'nosniff',
+  });
+  if (new URL(request.url).searchParams.has('download')) {
+    const name = encodeURIComponent(original.slice(original.lastIndexOf('/') + 1)).replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16));
+    headers.set('content-disposition', `attachment; filename*=UTF-8''${name}`);
+  }
+
+  const head = await bucket.head(key);
+  if (!head) return json({ error: 'Not found' }, 404);
+  headers.set('etag', head.httpEtag);
+  if (request.headers.get('if-none-match')?.split(/,\s*/).includes(head.httpEtag)) {
+    return new Response(null, { status: 304, headers });
+  }
+
+  const ifRange = request.headers.get('if-range');
+  const wanted = ifRange && ifRange !== head.httpEtag ? undefined : parseRange(request.headers.get('range'));
+  const range = wanted && resolveRange(wanted, head.size);
+  if (range === null) {
+    headers.set('content-range', `bytes */${head.size}`);
+    return new Response(null, { status: 416, headers });
+  }
+  const length = range ? range.end - range.start + 1 : head.size;
+  headers.set('content-length', String(length));
+  if (range) headers.set('content-range', `bytes ${range.start}-${range.end}/${head.size}`);
+  const status = range ? 206 : 200;
+  if (request.method === 'HEAD') return new Response(null, { status, headers });
+
+  const object = await bucket.get(key, {
+    // Guards against the file being replaced between the two calls.
+    onlyIf: { etagMatches: head.etag },
+    range: range ? { offset: range.start, length } : undefined,
+  });
+  if (!object || !('body' in object)) return json({ error: 'The file changed. Try again.' }, 409);
+  return new Response(object.body, { status, headers });
+}
