@@ -54,7 +54,8 @@ rclone copy /path/to/gphotos-videos r2:video-archive --progress
 
 Use the same folder that you upload, so the paths match. Running it again only
 handles new files. Files uploaded without it still appear, but videos have no
-thumbnail and may not play in every browser.
+thumbnail and may not play in every browser. Google Photos' "Storage saver"
+turns videos into VP9, which iPhones may not play, so those need this step.
 
 Unzip each download into its own subfolder. Phones reuse names such as
 `IMG_0001.MOV`, and a second file with the same path replaces the first.

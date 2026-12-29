@@ -82,20 +82,24 @@ async function respond(req: IncomingMessage): Promise<Response> {
   return handle(request, env, req.socket.remoteAddress ?? 'unknown');
 }
 
+/** The request without its query, which can hold a token. */
+const describe = (req: IncomingMessage) => `${req.method} ${req.url?.split('?')[0]}`;
+
 async function serve(req: IncomingMessage, res: ServerResponse) {
   const response = await respond(req).catch((e: unknown) => {
-    console.error(`${req.method} ${req.url}:`, e);
+    console.error(`${describe(req)}:`, e);
     return Response.json({ error: 'Could not read the bucket. See the server log.' }, { status: 502 });
   });
   if (req.url?.startsWith('/media/') && (response.status >= 400 || response.headers.get('content-type')?.startsWith('video/'))) {
-    // Playback problems differ by device, so every video request is logged. Without the query, which can hold a token.
-    console.log(`${response.status} ${req.method} ${req.url.split('?')[0]} type=${response.headers.get('content-type')} range=${req.headers.range ?? 'none'} cookie=${req.headers.cookie ? 'yes' : 'no'} agent=${req.headers['user-agent'] ?? 'none'}`);
+    // Playback problems differ by device, so every video request is logged.
+    console.log(`${response.status} ${describe(req)} type=${response.headers.get('content-type')} range=${req.headers.range ?? 'none'} cookie=${req.headers.cookie ? 'yes' : 'no'} agent=${req.headers['user-agent'] ?? 'none'}`);
   }
   res.writeHead(response.status, Object.fromEntries(response.headers));
   if (!response.body) return void res.end();
   // Stops reading from the bucket when the viewer goes away, as on every seek in a video.
   await pipeline(Readable.fromWeb(response.body as unknown as NodeStream), res).catch((e: NodeJS.ErrnoException) => {
-    if (e.code !== 'ERR_STREAM_PREMATURE_CLOSE') console.error(`${req.method} ${req.url}:`, e);
+    // Neither is a fault: the viewer left during the transfer, or before it began.
+    if (e.code !== 'ERR_STREAM_PREMATURE_CLOSE' && e.code !== 'ERR_STREAM_UNABLE_TO_PIPE') console.error(`${describe(req)}:`, e);
   });
 }
 
