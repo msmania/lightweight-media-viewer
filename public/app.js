@@ -17,6 +17,8 @@ const stage = $('stage');
 /** @type {Item[]} */ let shown = [];
 let filter = 'all';
 let current = 0;
+/** Lets a video load without the login cookie, which iPhones sometimes leave out. */
+let mediaToken = '';
 
 /** @param {string} kind @param {Item} item */
 const mediaUrl = (kind, item) => `/media/${kind}/${item.key.split('/').map(encodeURIComponent).join('/')}`;
@@ -58,7 +60,9 @@ async function load() {
     $('message').textContent = problem?.error ?? 'Could not load the library. Check your connection and reload.';
     return;
   }
-  all = /** @type {ApiItem[]} */ (await response.json())
+  const library = /** @type {{items: ApiItem[], mediaToken: string}} */ (await response.json());
+  mediaToken = library.mediaToken;
+  all = library.items
     .map((item) => ({ ...item, time: Date.parse(item.taken), day: wallTime(item.taken).toISOString().slice(0, 10) }))
     .sort((a, b) => (a.day === b.day ? b.time - a.time : a.day < b.day ? 1 : -1));
   render();
@@ -147,7 +151,7 @@ function show(position) {
   if (!item) return;
   current = position;
   clearStage();
-  const url = mediaUrl(item.view ? 'view' : 'original', item);
+  const url = mediaUrl(item.view ? 'view' : 'original', item) + (item.type === 'video' ? `?token=${mediaToken}` : '');
   /** @type {HTMLVideoElement | HTMLImageElement} */ let media;
   if (item.type === 'video') {
     media = document.createElement('video');
@@ -161,12 +165,19 @@ function show(position) {
     if (item.thumb) media.style.background = `url("${mediaUrl('thumb', item)}") center / contain no-repeat`;
     media.onload = () => { media.style.background = ''; };
   }
-  media.onerror = () => {
+  media.onerror = async () => {
+    const reason = media instanceof HTMLVideoElement && media.error ? `${media.error.code} ${media.error.message}` : 'none given';
     const note = document.createElement('p');
-    note.textContent = item.thumb
-      ? 'Could not load this file.'
-      : 'This browser cannot show the original. Run prepare-media and upload again, or download it.';
+    note.textContent = 'Could not show this file.';
     stage.replaceChildren(note);
+    // Tells a server problem from a format that this browser cannot show.
+    const check = await fetch(url, { headers: { range: 'bytes=0-1' }, cache: 'no-store' }).catch(() => null);
+    note.textContent = check?.ok
+      ? 'This browser could not play or show this file. Download it, or run prepare-media and upload again.'
+      : check?.status === 401 ? 'You are signed out. Reload the page.' : 'The server could not send this file.';
+    const details = document.createElement('small');
+    details.textContent = `Browser: ${reason} · Server: ${check ? `${check.status} ${check.headers.get('content-range') ?? ''}` : 'no answer'}`;
+    note.append(document.createElement('br'), details);
   };
   media.src = url;
   stage.append(media);
