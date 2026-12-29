@@ -2,15 +2,15 @@
 
 A small private photo and video viewer for a Cloudflare R2 bucket: a timeline
 by month, a full-screen viewer with swiping, and one password. It runs as one
-Cloudflare Worker, with no server and no database.
+Cloudflare Worker or as a container, with no database.
 
-- The bucket is the source of truth. Whatever you upload appears; the Worker
+- The bucket is the source of truth. Whatever you upload appears; the viewer
   never writes to the bucket.
 - `prepare-media` runs on your computer. It makes thumbnails, reads capture
   dates, and converts what browsers often cannot play (HEVC, HDR, HEIC) into
   copies. Everything it makes goes into `.viewer/`; originals are not changed.
 
-## Set up
+## Set up on Cloudflare
 
 Needs [Node](https://nodejs.org) 22.18 or later, and ffmpeg (Windows:
 `winget install Gyan.FFmpeg`).
@@ -24,6 +24,26 @@ Needs [Node](https://nodejs.org) 22.18 or later, and ffmpeg (Windows:
 
 Changing the password signs out every device. Keep the bucket itself private:
 leave its `r2.dev` address and custom domains off.
+
+## Or run the container
+
+`ghcr.io/msmania/lightweight-media-viewer:latest` runs on amd64 and arm64. It
+listens for HTTP on port 8080, stores nothing, and needs these variables:
+
+| Variable | Value |
+| --- | --- |
+| `APP_PASSWORD` | A long random password, 12 characters at least |
+| `S3_ENDPOINT` | `https://<account id>.r2.cloudflarestorage.com` |
+| `S3_BUCKET` | Your bucket's name |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | From an R2 API token with **Object Read only**, limited to this bucket |
+
+```
+docker run -p 8080:8080 --env-file .env ghcr.io/msmania/lightweight-media-viewer
+```
+
+`PORT` changes the port. Put it behind HTTPS: browsers keep the login cookie
+only on HTTPS addresses (and, in most, on `localhost`). Behind a proxy, the
+limit of 10 login attempts a minute is shared by everyone who uses the proxy.
 
 ## Add photos and videos
 
@@ -46,3 +66,9 @@ button always gives the original.
 
 Put `APP_PASSWORD="..."` in `.dev.vars` and run `npm run dev`, which uses a
 local, empty bucket. Checks: `npm run typecheck` and `npm test`.
+
+`npm start` runs the container's server without Docker, given the same variables.
+
+## License
+
+[MIT](LICENSE)

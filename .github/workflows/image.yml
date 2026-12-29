@@ -1,0 +1,58 @@
+name: image
+
+# Pull requests only build and try the image; main also publishes it.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  try:
+    strategy:
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build -t viewer .
+      - name: The page loads, and media needs a login
+        run: |
+          docker run -d --name viewer -p 8080:8080 -e APP_PASSWORD=only-for-this-check \
+            -e S3_ENDPOINT=http://localhost:1 -e S3_BUCKET=none \
+            -e AWS_ACCESS_KEY_ID=none -e AWS_SECRET_ACCESS_KEY=none viewer
+          trap 'docker logs viewer' EXIT
+          curl -sSf --retry 10 --retry-all-errors --retry-delay 1 -o /dev/null http://localhost:8080/
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/api/items)" = 401
+          curl -sSf -H 'content-type: application/json' -d '{"password":"only-for-this-check"}' http://localhost:8080/api/login
+
+  publish:
+    needs: try
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=raw,value=latest
+            type=sha
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}

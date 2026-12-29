@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { rateLimit } from '../src/limit.ts';
 import { dateFromName, videoDate } from '../src/media.ts';
 import { parseRange, resolveRange } from '../src/range.ts';
 import { createSession, passwordMatches, SESSION_SECONDS, sessionValid } from '../src/session.ts';
@@ -44,4 +45,14 @@ test('capture dates keep the right zone', () => {
   assert.equal(videoDate('20240131_123456.mp4', utc), '2024-01-31T12:34:56');
   assert.equal(videoDate('clip.mp4', utc), '2024-01-31T03:34:56.000Z');
   assert.equal(videoDate('clip.mp4', { creation_time: '1904-01-01T00:00:00Z' }), undefined);
+});
+
+test('the login limit counts per visitor and resets each window', async () => {
+  let now = 0;
+  const limiter = rateLimit(2, 1000, () => now);
+  const attempt = async (key: string) => (await limiter.limit({ key })).success;
+  assert.deepEqual([await attempt('a'), await attempt('a'), await attempt('a')], [true, true, false]);
+  assert.equal(await attempt('b'), true);
+  now = 1000;
+  assert.equal(await attempt('a'), true);
 });
