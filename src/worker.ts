@@ -1,5 +1,5 @@
 import type { Bucket, StoredObject } from './bucket.ts';
-import { contentType, dateFromName, DERIVED, INDEX_PREFIX, mediaType, thumbKey, viewKey, type IndexFile } from './media.ts';
+import { contentType, dateFromName, DERIVED, extension, INDEX_PREFIX, mediaType, thumbKey, viewKey, type IndexFile } from './media.ts';
 import { parseRange, resolveRange } from './range.ts';
 import { createToken, MIN_PASSWORD, passwordMatches, SESSION_SECONDS, tokenValid } from './session.ts';
 
@@ -130,7 +130,10 @@ async function serveMedia(request: Request, bucket: Bucket, kind: string, encode
     'cache-control': 'private, max-age=604800',
     'x-content-type-options': 'nosniff',
   });
-  if (new URL(request.url).searchParams.has('download')) {
+  const { searchParams } = new URL(request.url);
+  // The page's second try, for browsers that refuse video/quicktime but can play the file.
+  if (searchParams.has('as-mp4') && extension(key) === 'mov') headers.set('content-type', 'video/mp4');
+  if (searchParams.has('download')) {
     const name = encodeURIComponent(original.slice(original.lastIndexOf('/') + 1)).replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16));
     headers.set('content-disposition', `attachment; filename*=UTF-8''${name}`);
   }

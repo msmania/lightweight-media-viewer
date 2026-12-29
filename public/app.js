@@ -165,7 +165,13 @@ function show(position) {
     if (item.thumb) media.style.background = `url("${mediaUrl('thumb', item)}") center / contain no-repeat`;
     media.onload = () => { media.style.background = ''; };
   }
+  let retried = false;
   media.onerror = async () => {
+    if (!retried && !item.view && /\.mov$/i.test(item.key)) {
+      retried = true;
+      media.src = `${url}&as-mp4`;
+      return;
+    }
     const reason = media instanceof HTMLVideoElement && media.error ? `${media.error.code} ${media.error.message}` : 'none given';
     const note = document.createElement('p');
     note.textContent = 'Could not show this file.';
@@ -176,7 +182,7 @@ function show(position) {
       ? 'This browser could not play or show this file. Download it, or run prepare-media and upload again.'
       : check?.status === 401 ? 'You are signed out. Reload the page.' : 'The server could not send this file.';
     const details = document.createElement('small');
-    details.textContent = `Browser: ${reason} · Server: ${check ? `${check.status} ${check.headers.get('content-range') ?? ''}` : 'no answer'}`;
+    details.textContent = `Browser: ${reason} · Server: ${check ? `${check.status} ${check.headers.get('content-range') ?? ''} ${check.headers.get('content-type')}` : 'no answer'}`;
     note.append(document.createElement('br'), details);
   };
   media.src = url;

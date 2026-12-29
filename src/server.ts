@@ -87,9 +87,9 @@ async function serve(req: IncomingMessage, res: ServerResponse) {
     console.error(`${req.method} ${req.url}:`, e);
     return Response.json({ error: 'Could not read the bucket. See the server log.' }, { status: 502 });
   });
-  if (response.status >= 400 && req.url?.startsWith('/media/')) {
-    // Without the query, which can hold a token.
-    console.warn(`${response.status} ${req.method} ${req.url.split('?')[0]} range=${req.headers.range ?? 'none'} cookie=${req.headers.cookie ? 'yes' : 'no'} agent=${req.headers['user-agent'] ?? 'none'}`);
+  if (req.url?.startsWith('/media/') && (response.status >= 400 || response.headers.get('content-type')?.startsWith('video/'))) {
+    // Playback problems differ by device, so every video request is logged. Without the query, which can hold a token.
+    console.log(`${response.status} ${req.method} ${req.url.split('?')[0]} type=${response.headers.get('content-type')} range=${req.headers.range ?? 'none'} cookie=${req.headers.cookie ? 'yes' : 'no'} agent=${req.headers['user-agent'] ?? 'none'}`);
   }
   res.writeHead(response.status, Object.fromEntries(response.headers));
   if (!response.body) return void res.end();

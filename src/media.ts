@@ -21,8 +21,8 @@ export type IndexFile = Record<string, IndexEntry>;
 const MIME: Record<string, string> = {
   jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif',
   avif: 'image/avif', heic: 'image/heic', heif: 'image/heif',
-  // Served as mp4: same container family, and some browsers refuse video/quicktime.
-  mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/mp4',
+  // Apple's player trusts this type, and rejects a QuickTime file that is called mp4.
+  mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime',
   webm: 'video/webm', mkv: 'video/x-matroska', avi: 'video/x-msvideo', '3gp': 'video/3gpp',
   mts: 'video/mp2t', m2ts: 'video/mp2t', mpg: 'video/mpeg', mpeg: 'video/mpeg', wmv: 'video/x-ms-wmv',
 };
