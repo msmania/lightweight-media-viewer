@@ -1,10 +1,11 @@
+import type { Bucket, StoredObject } from './bucket.ts';
 import { contentType, dateFromName, DERIVED, INDEX_PREFIX, mediaType, thumbKey, viewKey, type IndexFile } from './media.ts';
 import { parseRange, resolveRange } from './range.ts';
 import { createSession, MIN_PASSWORD, passwordMatches, SESSION_SECONDS, sessionValid } from './session.ts';
 
-interface Env {
-  BUCKET: R2Bucket;
-  LOGIN_LIMIT: RateLimit;
+export interface Env {
+  BUCKET: Bucket;
+  LOGIN_LIMIT: { limit(options: { key: string }): Promise<{ success: boolean }> };
   APP_PASSWORD?: string;
 }
 
@@ -15,32 +16,34 @@ const cookie = (value: string, maxAge: number) =>
   `${COOKIE}=${value}; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Lax`;
 
 export default {
-  async fetch(request, env) {
-    const { pathname } = new URL(request.url);
-    const password = env.APP_PASSWORD;
-    if (!password || password.length < MIN_PASSWORD) {
-      return json({ error: `Set the APP_PASSWORD secret to at least ${MIN_PASSWORD} characters.` }, 500);
-    }
-
-    if (pathname === '/api/login' && request.method === 'POST') return login(request, env, password);
-
-    const token = /(?:^|;\s*)session=([^;]*)/.exec(request.headers.get('cookie') ?? '')?.[1];
-    if (!(await sessionValid(token, password))) return json({ error: 'Not signed in' }, 401);
-
-    if (pathname === '/api/logout' && request.method === 'POST') {
-      return json({ ok: true }, 200, { 'set-cookie': cookie('', 0) });
-    }
-    if (request.method !== 'GET' && request.method !== 'HEAD') return json({ error: 'Method not allowed' }, 405);
-    if (pathname === '/api/items') return json(await listItems(env.BUCKET));
-
-    const m = /^\/media\/(thumb|view|original)\/(.+)$/.exec(pathname);
-    if (m) return serveMedia(request, env.BUCKET, m[1]!, m[2]!);
-    return json({ error: 'Not found' }, 404);
-  },
+  fetch: (request, env) => handle(request, env, request.headers.get('cf-connecting-ip') ?? 'unknown'),
 } satisfies ExportedHandler<Env>;
 
-async function login(request: Request, env: Env, password: string): Promise<Response> {
-  const ip = request.headers.get('cf-connecting-ip') ?? 'unknown';
+/** `ip` is who is asking, as far as the caller can vouch for it. */
+export async function handle(request: Request, env: Env, ip: string): Promise<Response> {
+  const { pathname } = new URL(request.url);
+  const password = env.APP_PASSWORD;
+  if (!password || password.length < MIN_PASSWORD) {
+    return json({ error: `Set the APP_PASSWORD secret to at least ${MIN_PASSWORD} characters.` }, 500);
+  }
+
+  if (pathname === '/api/login' && request.method === 'POST') return login(request, env, password, ip);
+
+  const token = /(?:^|;\s*)session=([^;]*)/.exec(request.headers.get('cookie') ?? '')?.[1];
+  if (!(await sessionValid(token, password))) return json({ error: 'Not signed in' }, 401);
+
+  if (pathname === '/api/logout' && request.method === 'POST') {
+    return json({ ok: true }, 200, { 'set-cookie': cookie('', 0) });
+  }
+  if (request.method !== 'GET' && request.method !== 'HEAD') return json({ error: 'Method not allowed' }, 405);
+  if (pathname === '/api/items') return json(await listItems(env.BUCKET));
+
+  const m = /^\/media\/(thumb|view|original)\/(.+)$/.exec(pathname);
+  if (m) return serveMedia(request, env.BUCKET, m[1]!, m[2]!);
+  return json({ error: 'Not found' }, 404);
+}
+
+async function login(request: Request, env: Env, password: string, ip: string): Promise<Response> {
   const { success } = await env.LOGIN_LIMIT.limit({ key: ip });
   if (!success) return json({ error: 'Too many attempts. Wait a minute.' }, 429);
   const body = await request.json<{ password?: unknown }>().catch(() => null);
@@ -50,8 +53,8 @@ async function login(request: Request, env: Env, password: string): Promise<Resp
   return json({ ok: true }, 200, { 'set-cookie': cookie(await createSession(password), SESSION_SECONDS) });
 }
 
-async function listAll(bucket: R2Bucket, prefix?: string): Promise<R2Object[]> {
-  const objects: R2Object[] = [];
+async function listAll(bucket: Bucket, prefix?: string): Promise<StoredObject[]> {
+  const objects: StoredObject[] = [];
   let cursor: string | undefined;
   do {
     const page = await bucket.list({ prefix, cursor });
@@ -62,7 +65,7 @@ async function listAll(bucket: R2Bucket, prefix?: string): Promise<R2Object[]> {
 }
 
 /** The bucket decides what exists; the index files only add details to it. */
-async function listItems(bucket: R2Bucket) {
+async function listItems(bucket: Bucket) {
   const [objects, indexObjects] = await Promise.all([listOriginals(bucket), listAll(bucket, INDEX_PREFIX)]);
   // Names are timestamps, so later runs override earlier ones.
   const files = await Promise.all(
@@ -93,8 +96,8 @@ async function listItems(bucket: R2Bucket) {
 }
 
 /** Lists everything except the generated files, which would triple the pages to read. */
-async function listOriginals(bucket: R2Bucket): Promise<R2Object[]> {
-  const root: R2Object[] = [];
+async function listOriginals(bucket: Bucket): Promise<StoredObject[]> {
+  const root: StoredObject[] = [];
   const folders: string[] = [];
   let cursor: string | undefined;
   do {
@@ -106,7 +109,7 @@ async function listOriginals(bucket: R2Bucket): Promise<R2Object[]> {
   return root.concat(...(await Promise.all(folders.map((f) => listAll(bucket, f)))));
 }
 
-async function serveMedia(request: Request, bucket: R2Bucket, kind: string, encoded: string): Promise<Response> {
+async function serveMedia(request: Request, bucket: Bucket, kind: string, encoded: string): Promise<Response> {
   let original: string;
   try {
     original = decodeURIComponent(encoded);
