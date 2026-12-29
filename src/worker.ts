@@ -1,7 +1,7 @@
 import type { Bucket, StoredObject } from './bucket.ts';
 import { contentType, dateFromName, DERIVED, INDEX_PREFIX, mediaType, thumbKey, viewKey, type IndexFile } from './media.ts';
 import { parseRange, resolveRange } from './range.ts';
-import { createSession, MIN_PASSWORD, passwordMatches, SESSION_SECONDS, sessionValid } from './session.ts';
+import { createToken, MIN_PASSWORD, passwordMatches, SESSION_SECONDS, tokenValid } from './session.ts';
 
 export interface Env {
   BUCKET: Bucket;
@@ -21,7 +21,7 @@ export default {
 
 /** `ip` is who is asking, as far as the caller can vouch for it. */
 export async function handle(request: Request, env: Env, ip: string): Promise<Response> {
-  const { pathname } = new URL(request.url);
+  const { pathname, searchParams } = new URL(request.url);
   const password = env.APP_PASSWORD;
   if (!password || password.length < MIN_PASSWORD) {
     return json({ error: `Set the APP_PASSWORD secret to at least ${MIN_PASSWORD} characters.` }, 500);
@@ -30,13 +30,18 @@ export async function handle(request: Request, env: Env, ip: string): Promise<Re
   if (pathname === '/api/login' && request.method === 'POST') return login(request, env, password, ip);
 
   const token = /(?:^|;\s*)session=([^;]*)/.exec(request.headers.get('cookie') ?? '')?.[1];
-  if (!(await sessionValid(token, password))) return json({ error: 'Not signed in' }, 401);
+  // iPhones sometimes leave the cookie out of a video's later requests.
+  const allowed = (await tokenValid('session', token, password)) ||
+    (pathname.startsWith('/media/') && (await tokenValid('media', searchParams.get('token'), password)));
+  if (!allowed) return json({ error: 'Not signed in' }, 401);
 
   if (pathname === '/api/logout' && request.method === 'POST') {
     return json({ ok: true }, 200, { 'set-cookie': cookie('', 0) });
   }
   if (request.method !== 'GET' && request.method !== 'HEAD') return json({ error: 'Method not allowed' }, 405);
-  if (pathname === '/api/items') return json(await listItems(env.BUCKET));
+  if (pathname === '/api/items') {
+    return json({ items: await listItems(env.BUCKET), mediaToken: await createToken('media', password) });
+  }
 
   const m = /^\/media\/(thumb|view|original)\/(.+)$/.exec(pathname);
   if (m) return serveMedia(request, env.BUCKET, m[1]!, m[2]!);
@@ -50,7 +55,7 @@ async function login(request: Request, env: Env, password: string, ip: string): 
   if (typeof body?.password !== 'string' || !(await passwordMatches(body.password, password))) {
     return json({ error: 'Wrong password' }, 401);
   }
-  return json({ ok: true }, 200, { 'set-cookie': cookie(await createSession(password), SESSION_SECONDS) });
+  return json({ ok: true }, 200, { 'set-cookie': cookie(await createToken('session', password), SESSION_SECONDS) });
 }
 
 async function listAll(bucket: Bucket, prefix?: string): Promise<StoredObject[]> {

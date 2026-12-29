@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { rateLimit } from '../src/limit.ts';
 import { dateFromName, videoDate } from '../src/media.ts';
 import { parseRange, resolveRange } from '../src/range.ts';
-import { createSession, passwordMatches, SESSION_SECONDS, sessionValid } from '../src/session.ts';
+import { createToken, MEDIA_SECONDS, passwordMatches, SESSION_SECONDS, tokenValid } from '../src/session.ts';
 
 test('byte ranges resolve to the exact bytes to send', () => {
   const resolve = (h: string, size = 1000) => {
@@ -22,13 +22,17 @@ test('byte ranges resolve to the exact bytes to send', () => {
 
 test('sessions expire, resist tampering, and end when the password changes', async () => {
   const now = Date.UTC(2027, 0, 1);
-  const token = await createSession('correct horse', now);
+  const token = await createToken('session', 'correct horse', now);
   const [expiry, mac] = token.split('.') as [string, string];
-  assert.equal(await sessionValid(token, 'correct horse', now), true);
-  assert.equal(await sessionValid(token, 'correct horse', now + SESSION_SECONDS * 1000), false);
-  assert.equal(await sessionValid(`${Number(expiry) + 1}.${mac}`, 'correct horse', now), false);
-  assert.equal(await sessionValid(token, 'another password', now), false);
-  assert.equal(await sessionValid(undefined, 'correct horse', now), false);
+  assert.equal(await tokenValid('session', token, 'correct horse', now), true);
+  assert.equal(await tokenValid('session', token, 'correct horse', now + SESSION_SECONDS * 1000), false);
+  assert.equal(await tokenValid('session', `${Number(expiry) + 1}.${mac}`, 'correct horse', now), false);
+  assert.equal(await tokenValid('session', token, 'another password', now), false);
+  assert.equal(await tokenValid('session', undefined, 'correct horse', now), false);
+  const media = await createToken('media', 'correct horse', now);
+  assert.equal(await tokenValid('media', media, 'correct horse', now), true);
+  assert.equal(await tokenValid('media', media, 'correct horse', now + MEDIA_SECONDS * 1000), false);
+  assert.equal(await tokenValid('session', media, 'correct horse', now), false);
   assert.equal(await passwordMatches('correct horse', 'correct horse'), true);
   assert.equal(await passwordMatches('', 'correct horse'), false);
 });

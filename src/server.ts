@@ -87,6 +87,10 @@ async function serve(req: IncomingMessage, res: ServerResponse) {
     console.error(`${req.method} ${req.url}:`, e);
     return Response.json({ error: 'Could not read the bucket. See the server log.' }, { status: 502 });
   });
+  if (response.status >= 400 && req.url?.startsWith('/media/')) {
+    // Without the query, which can hold a token.
+    console.warn(`${response.status} ${req.method} ${req.url.split('?')[0]} range=${req.headers.range ?? 'none'} cookie=${req.headers.cookie ? 'yes' : 'no'} agent=${req.headers['user-agent'] ?? 'none'}`);
+  }
   res.writeHead(response.status, Object.fromEntries(response.headers));
   if (!response.body) return void res.end();
   // Stops reading from the bucket when the viewer goes away, as on every seek in a video.
