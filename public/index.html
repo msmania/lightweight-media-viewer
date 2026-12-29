@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#111214" media="(prefers-color-scheme: dark)">
+  <title>Photos</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icon-180.png">
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <form id="login" hidden>
+    <img src="/icon.svg" alt="" width="64" height="64">
+    <h1>Photos</h1>
+    <input type="text" name="username" value="photos" autocomplete="username" hidden>
+    <input type="password" name="password" aria-label="Password" placeholder="Password" autocomplete="current-password" required>
+    <button>Sign in</button>
+    <p id="login-error" role="alert"></p>
+  </form>
+
+  <div id="library" hidden>
+    <header>
+      <div id="filters" role="group" aria-label="Show">
+        <button data-filter="all" aria-pressed="true">All</button>
+        <button data-filter="photo" aria-pressed="false">Photos</button>
+        <button data-filter="video" aria-pressed="false">Videos</button>
+      </div>
+      <select id="months" aria-label="Jump to month"></select>
+      <button id="logout" aria-label="Sign out" title="Sign out"><svg viewBox="0 0 24 24"><path d="M10 4H5v16h5m5-4 4-4-4-4m4 4H9"/></svg></button>
+    </header>
+    <main id="grid"></main>
+    <p id="message" role="status"></p>
+  </div>
+
+  <dialog id="viewer" aria-label="Viewer">
+    <div id="stage"></div>
+    <div id="bar">
+      <button id="close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M20 12H5m7-7-7 7 7 7"/></svg></button>
+      <div id="caption"></div>
+      <a id="download" aria-label="Download original"><svg viewBox="0 0 24 24"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg></a>
+    </div>
+    <button id="previous" class="step" aria-label="Previous"><svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg></button>
+    <button id="next" class="step" aria-label="Next"><svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button>
+  </dialog>
+</body>
+</html>
