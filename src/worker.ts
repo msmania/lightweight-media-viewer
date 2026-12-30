@@ -1,5 +1,6 @@
 import type { Bucket, StoredObject } from './bucket.ts';
-import { contentType, dateFromName, DERIVED, extension, INDEX_PREFIX, mediaType, thumbKey, viewKey, type IndexFile } from './media.ts';
+import { contentType, DERIVED, extension, INDEX_PREFIX, mediaType, thumbKey, viewKey, videoDate, type IndexFile } from './media.ts';
+import { dateTags } from './mp4.ts';
 import { parseRange, resolveRange } from './range.ts';
 import { createToken, MIN_PASSWORD, passwordMatches, SESSION_SECONDS, tokenValid } from './session.ts';
 
@@ -7,6 +8,8 @@ export interface Env {
   BUCKET: Bucket;
   LOGIN_LIMIT: { limit(options: { key: string }): Promise<{ success: boolean }> };
   APP_PASSWORD?: string;
+  /** How many videos one listing may open to read their dates. No limit when absent. */
+  maxDateLookups?: number;
 }
 
 const COOKIE = 'session';
@@ -16,7 +19,8 @@ const cookie = (value: string, maxAge: number) =>
   `${COOKIE}=${value}; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Lax`;
 
 export default {
-  fetch: (request, env) => handle(request, env, request.headers.get('cf-connecting-ip') ?? 'unknown'),
+  // Workers may make 1,000 bucket requests per page view, and a date takes up to about four.
+  fetch: (request, env) => handle(request, { ...env, maxDateLookups: 200 }, request.headers.get('cf-connecting-ip') ?? 'unknown'),
 } satisfies ExportedHandler<Env>;
 
 /** `ip` is who is asking, as far as the caller can vouch for it. */
@@ -40,7 +44,7 @@ export async function handle(request: Request, env: Env, ip: string): Promise<Re
   }
   if (request.method !== 'GET' && request.method !== 'HEAD') return json({ error: 'Method not allowed' }, 405);
   if (pathname === '/api/items') {
-    return json({ items: await listItems(env.BUCKET), mediaToken: await createToken('media', password) });
+    return json({ items: await listItems(env.BUCKET, env.maxDateLookups), mediaToken: await createToken('media', password) });
   }
 
   const m = /^\/media\/(thumb|view|original)\/(.+)$/.exec(pathname);
@@ -70,7 +74,7 @@ async function listAll(bucket: Bucket, prefix?: string): Promise<StoredObject[]>
 }
 
 /** The bucket decides what exists; the index files only add details to it. */
-async function listItems(bucket: Bucket) {
+async function listItems(bucket: Bucket, maxDateLookups = Infinity) {
   const [objects, indexObjects] = await Promise.all([listOriginals(bucket), listAll(bucket, INDEX_PREFIX)]);
   // Names are timestamps, so later runs override earlier ones.
   const files = await Promise.all(
@@ -81,16 +85,22 @@ async function listItems(bucket: Bucket) {
   );
   const index = new Map(files.flatMap((f) => Object.entries(f ?? {})));
 
-  return objects.flatMap(({ key, size, uploaded }) => {
+  const entryOf = ({ key, size }: StoredObject) => {
+    const known = index.get(key.normalize('NFC'));
+    return known?.size === size ? known : undefined;
+  };
+  const dates = await readDates(bucket, objects.filter((o) => WITH_DATE.has(extension(o.key)) && !entryOf(o)), maxDateLookups);
+
+  return objects.flatMap((object) => {
+    const { key, size, uploaded } = object;
     const type = mediaType(key);
     if (!type) return [];
-    const known = index.get(key.normalize('NFC'));
-    const entry = known?.size === size ? known : undefined;
+    const entry = entryOf(object);
     return {
       key,
       type,
       size,
-      taken: entry?.taken ?? dateFromName(key) ?? uploaded.toISOString(),
+      taken: entry?.taken ?? videoDate(key, dates.get(object.etag) ?? {}) ?? uploaded.toISOString(),
       width: entry?.width,
       height: entry?.height,
       duration: entry?.duration,
@@ -98,6 +108,29 @@ async function listItems(bucket: Bucket) {
       view: entry?.view ?? false,
     };
   });
+}
+
+const WITH_DATE = new Set(['mp4', 'm4v', 'mov', '3gp']);
+/** Kept while the server runs. A changed file has a new etag. */
+const knownDates = new Map<string, Record<string, string>>();
+
+async function readDates(bucket: Bucket, videos: StoredObject[], max: number) {
+  const queue = videos.filter((v) => !knownDates.has(v.etag)).slice(0, max).values();
+  const worker = async () => {
+    for (const { key, size, etag } of queue) {
+      try {
+        knownDates.set(etag, await dateTags(async (offset, length) => {
+          const part = await bucket.get(key, { onlyIf: { etagMatches: etag }, range: { offset, length } });
+          if (!part || !('body' in part)) throw new Error('The file changed');
+          return new Uint8Array(await new Response(part.body).arrayBuffer());
+        }, size));
+      } catch (e) {
+        console.error(`Could not read the date of ${key}:`, e);
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: 16 }, worker));
+  return knownDates;
 }
 
 /** Lists everything except the generated files, which would triple the pages to read. */

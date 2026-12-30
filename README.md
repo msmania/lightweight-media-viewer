@@ -53,12 +53,16 @@ rclone copy /path/to/gphotos-videos r2:video-archive --progress
 ```
 
 Use the same folder that you upload, so the paths match. Running it again only
-handles new files. Files uploaded without it still appear, but videos have no
-thumbnail and may not play in every browser. Google Photos' "Storage saver"
+handles new files. Files uploaded without it still appear, with the
+recording date stored in each MP4 or MOV, but videos have no thumbnail and may
+not play in every browser. Google Photos' "Storage saver"
 turns videos into VP9, which iPhones may not play, so those need this step.
 
 Unzip each download into its own subfolder. Phones reuse names such as
 `IMG_0001.MOV`, and a second file with the same path replaces the first.
+
+On Cloudflare, one visit reads the dates of at most 200 such videos; reload for
+more. The container has no limit.
 
 Converted copies count toward storage. They are at most 1080p; the download
 button always gives the original.
