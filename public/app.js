@@ -54,10 +54,10 @@ const megabytes = (bytes) => `${(bytes / 1e6).toFixed(1)} MB`;
 // --- Library
 
 const byName = new Intl.Collator(undefined, { numeric: true });
-/** @type {Record<string, (a: Item, b: Item) => number>} */
+/** Each in ascending order. @type {Record<string, (a: Item, b: Item) => number>} */
 const orders = {
-  date: (a, b) => (a.day === b.day ? b.time - a.time : a.day < b.day ? 1 : -1),
-  size: (a, b) => b.size - a.size,
+  date: (a, b) => (a.day === b.day ? a.time - b.time : a.day < b.day ? -1 : 1),
+  size: (a, b) => a.size - b.size,
   name: (a, b) => byName.compare(baseName(a.key), baseName(b.key)),
 };
 
@@ -80,8 +80,11 @@ async function load() {
 }
 
 function render() {
-  const byDate = sort.value === 'date';
-  shown = all.filter((item) => filter === 'all' || item.type === filter).sort(orders[sort.value]);
+  const [order, direction] = sort.value.split(' ');
+  const byDate = order === 'date';
+  const sign = direction === 'asc' ? 1 : -1;
+  shown = all.filter((item) => filter === 'all' || item.type === filter)
+    .sort((a, b) => sign * orders[order](a, b));
   $('message').textContent = shown.length ? '' : 'Nothing here yet.';
   months.hidden = !shown.length || !byDate;
 
@@ -143,8 +146,9 @@ function makeTile(item, position) {
   } else {
     showName();
   }
-  const label = sort.value === 'size' ? megabytes(item.size)
-    : sort.value === 'name' ? (item.thumb ? baseName(item.key) : '')
+  const [order] = sort.value.split(' ');
+  const label = order === 'size' ? megabytes(item.size)
+    : order === 'name' ? (item.thumb ? baseName(item.key) : '')
     : item.day !== shown[position - 1]?.day ? dayFormat.format(new Date(item.day)) : '';
   if (label) {
     const corner = document.createElement('span');
