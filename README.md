@@ -67,6 +67,19 @@ more. The container has no limit.
 Converted copies count toward storage. They are at most 1080p; the download
 button always gives the original.
 
+### Videos from Google Photos
+
+`scripts/vp9-to-h264.sh` does the whole job for a folder of videos, on Linux or
+WSL with ffmpeg and rclone. It does not need Node.
+
+```
+scripts/vp9-to-h264.sh /path/to/videos r2:video-archive/videos
+```
+
+It converts VP9 videos to H.264 in `/path/to/videos-h264`, makes thumbnails, and
+uploads what the bucket does not have yet. Unlike `prepare-media`, it uploads the
+converted video instead of the VP9 one, and leaves HEVC videos as they are.
+
 ## Develop
 
 Put `APP_PASSWORD="..."` in `.dev.vars` and run `npm run dev`, which uses a
