@@ -34,10 +34,13 @@ declare -A info
 probe() {
   local name value
   info=()
-  while IFS='=' read -r name value; do info[$name]=${value%$'\r'}; done < <(
-    ffprobe -v error -select_streams v:0 -of default=nw=1 -show_entries \
-      'stream=codec_name,width,height,color_transfer:stream_side_data=rotation:format=duration:format_tags=creation_time,com.apple.quicktime.creationdate' \
-      "$1" </dev/null 2>/dev/null || true)
+  while IFS='=' read -r name value; do
+    # Skips the blank lines and number tables among the details.
+    if [[ $name =~ ^[A-Za-z_:.]+$ ]]; then info[$name]=${value%$'\r'}; fi
+  done < <(
+    # Everything, not chosen entries: their names differ between ffprobe versions.
+    # The whole file's duration and date come last, so they replace the track's.
+    ffprobe -v error -select_streams v:0 -of default=nw=1 -show_streams -show_format "$1" </dev/null || true)
 }
 # The filters that turn HDR into ordinary colors, or nothing for other videos.
 to_sdr() {
@@ -88,6 +91,9 @@ if [[ -z $dest ]]; then exit $((failed > 0)); fi
 entries=()
 index=$out/.viewer/index/$(date -u +%Y-%m-%dT%H-%M-%SZ)-$$.json
 mkdir -p -- "$out/.viewer/index"
+# An earlier version of this script could write entries without details. Forgetting
+# them makes those thumbnails again, and the viewer prefers the newer entry.
+grep -rlZF -- '"width":0,' "$out/.viewer/index" | xargs -0r rm -f -- || true
 
 thumbnail() { # video file, its path below DIR or DIR-h264
   local key=$folder$2 size thumb quoted entry width height taken
@@ -99,7 +105,8 @@ thumbnail() { # video file, its path below DIR or DIR-h264
   if [[ -s $thumb ]] && grep -rqF -- "$entry" "$out/.viewer/index"; then return; fi
 
   probe "$1"
-  width=${info[width]:-0} height=${info[height]:-0}
+  if [[ -z ${info[width]:-} ]]; then fail "unreadable: $2"; return; fi
+  width=${info[width]} height=${info[height]}
   if [[ ${info[rotation]:-0} =~ ^-?(90|270)$ ]]; then width=${info[height]} height=${info[width]}; fi
   # The date with its time zone if there is one, or else the file's own.
   taken=${info[TAG:com.apple.quicktime.creationdate]:-${info[TAG:creation_time]:-}}
