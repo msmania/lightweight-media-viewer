@@ -34,7 +34,7 @@ header select { background: var(--bg); padding: 0; }
 #sort-box svg { width: 22px; }
 #sort-box:focus-within { outline: 3px solid var(--accent); }
 #sort { position: absolute; inset: 0; width: 100%; opacity: 0; }
-#sort-box:has(#sort option:not([value=date]):checked) { background: var(--chip); color: var(--fg); }
+#sort-box:has(#sort option:not(:first-child):checked) { background: var(--chip); color: var(--fg); }
 #logout { width: 40px; padding: 0; display: grid; place-content: center; }
 #logout svg { width: 22px; }
 header button[aria-pressed=true] { background: var(--chip); color: var(--fg); font-weight: 600; }

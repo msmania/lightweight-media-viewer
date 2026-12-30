@@ -33,9 +33,12 @@
       <label id="sort-box" title="Sort">
         <svg viewBox="0 0 24 24"><path d="M8 5v14m-4-4 4 4 4-4M16 19V5m-4 4 4-4 4 4"/></svg>
         <select id="sort" aria-label="Sort by">
-          <option value="date">Newest first</option>
-          <option value="size">Largest first</option>
-          <option value="name">File name</option>
+          <option value="date desc">Newest first</option>
+          <option value="date asc">Oldest first</option>
+          <option value="size desc">Largest first</option>
+          <option value="size asc">Smallest first</option>
+          <option value="name asc">File name, A to Z</option>
+          <option value="name desc">File name, Z to A</option>
         </select>
       </label>
       <select id="months" aria-label="Jump to month"></select>
