@@ -1,8 +1,10 @@
-import type { Bucket, StoredObject } from './bucket.ts';
+import { WriteDenied, type Bucket, type StoredObject } from './bucket.ts';
 import { contentType, DERIVED, extension, INDEX_PREFIX, mediaType, thumbKey, viewKey, videoDate, type IndexFile } from './media.ts';
 import { dateTags } from './mp4.ts';
 import { parseRange, resolveRange } from './range.ts';
 import { createToken, MIN_PASSWORD, passwordMatches, SESSION_SECONDS, tokenValid } from './session.ts';
+import { changeTags, parseChange, readTags } from './tags.ts';
+import { withTitle } from './title.ts';
 
 export interface Env {
   BUCKET: Bucket;
@@ -20,8 +22,28 @@ const cookie = (value: string, maxAge: number) =>
 
 export default {
   // Workers may make 1,000 bucket requests per page view, and a date takes up to about four.
-  fetch: (request, env) => handle(request, { ...env, maxDateLookups: 200 }, request.headers.get('cf-connecting-ip') ?? 'unknown'),
-} satisfies ExportedHandler<Env>;
+  fetch: (request, env) => {
+    const { pathname } = new URL(request.url);
+    if (pathname === '/') return titled(request, env, 'html');
+    if (pathname === '/manifest.webmanifest') return titled(request, env, 'json');
+    return handle(request, { ...env, maxDateLookups: 200 }, request.headers.get('cf-connecting-ip') ?? 'unknown');
+  },
+} satisfies ExportedHandler<WorkerEnv>;
+
+interface WorkerEnv extends Env {
+  ASSETS: Fetcher;
+  APP_TITLE?: string;
+}
+
+async function titled(request: Request, env: WorkerEnv, format: 'html' | 'json'): Promise<Response> {
+  if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405 });
+  // Without the visitor's headers: their cached copy may hold an older title.
+  const page = await env.ASSETS.fetch(request.url);
+  if (!page.ok) return page;
+  const headers = new Headers(page.headers);
+  for (const name of ['etag', 'content-length']) headers.delete(name);
+  return new Response(withTitle(await page.text(), env.APP_TITLE, format), { headers });
+}
 
 /** `ip` is who is asking, as far as the caller can vouch for it. */
 export async function handle(request: Request, env: Env, ip: string): Promise<Response> {
@@ -42,6 +64,7 @@ export async function handle(request: Request, env: Env, ip: string): Promise<Re
   if (pathname === '/api/logout' && request.method === 'POST') {
     return json({ ok: true }, 200, { 'set-cookie': cookie('', 0) });
   }
+  if (pathname === '/api/tags' && request.method === 'POST') return saveTags(request, env.BUCKET);
   if (request.method !== 'GET' && request.method !== 'HEAD') return json({ error: 'Method not allowed' }, 405);
   if (pathname === '/api/items') {
     return json({ items: await listItems(env.BUCKET, env.maxDateLookups), mediaToken: await createToken('media', password) });
@@ -62,6 +85,24 @@ async function login(request: Request, env: Env, password: string, ip: string): 
   return json({ ok: true }, 200, { 'set-cookie': cookie(await createToken('session', password), SESSION_SECONDS) });
 }
 
+async function saveTags(request: Request, bucket: Bucket): Promise<Response> {
+  // Other sites cannot send this type without asking first, which is never allowed.
+  const isJson = request.headers.get('content-type')?.startsWith('application/json');
+  const change = isJson && parseChange(await request.json().catch(() => null));
+  if (!change) return json({ error: 'Bad request' }, 400);
+  try {
+    if (await changeTags(bucket, change)) return json({ ok: true });
+    return json({ error: 'Another device is saving tags. Try again.' }, 409);
+  } catch (e) {
+    console.error('Could not save tags:', e);
+    return json({
+      error: e instanceof WriteDenied
+        ? 'The viewer may only read the bucket. Give its API token the "Object Read & Write" permission.'
+        : 'Could not save the tags. See the server log.',
+    }, 502);
+  }
+}
+
 async function listAll(bucket: Bucket, prefix?: string): Promise<StoredObject[]> {
   const objects: StoredObject[] = [];
   let cursor: string | undefined;
@@ -75,7 +116,14 @@ async function listAll(bucket: Bucket, prefix?: string): Promise<StoredObject[]>
 
 /** The bucket decides what exists; the index files only add details to it. */
 async function listItems(bucket: Bucket, maxDateLookups = Infinity) {
-  const [objects, indexObjects] = await Promise.all([listOriginals(bucket), listAll(bucket, INDEX_PREFIX)]);
+  const [objects, indexObjects, tags] = await Promise.all([
+    listOriginals(bucket),
+    listAll(bucket, INDEX_PREFIX),
+    readTags(bucket).then((file) => file.tags, (e: unknown) => {
+      console.error('Showing no tags:', e);
+      return new Map<string, string[]>();
+    }),
+  ]);
   // Names are timestamps, so later runs override earlier ones.
   const files = await Promise.all(
     indexObjects.map(async ({ key }) => (await bucket.get(key))?.json<IndexFile>().catch(() => {
@@ -106,6 +154,7 @@ async function listItems(bucket: Bucket, maxDateLookups = Infinity) {
       duration: entry?.duration,
       thumb: Boolean(entry),
       view: entry?.view ?? false,
+      tags: tags.get(key) ?? [],
     };
   });
 }

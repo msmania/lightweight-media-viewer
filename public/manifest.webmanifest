@@ -1,6 +1,6 @@
 {
-  "name": "Photos",
-  "short_name": "Photos",
+  "name": "{{title}}",
+  "short_name": "{{title}}",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#111214",

@@ -4,6 +4,8 @@ import { rateLimit } from '../src/limit.ts';
 import { dateFromName, videoDate } from '../src/media.ts';
 import { dateTags } from '../src/mp4.ts';
 import { parseRange, resolveRange } from '../src/range.ts';
+import type { Bucket } from '../src/bucket.ts';
+import { changeTags, parseChange, readTags, TAGS_KEY } from '../src/tags.ts';
 import { createToken, MEDIA_SECONDS, passwordMatches, SESSION_SECONDS, tokenValid } from '../src/session.ts';
 
 test('byte ranges resolve to the exact bytes to send', () => {
@@ -84,4 +86,36 @@ test('recording dates are read from MP4 and QuickTime files', async () => {
   for (let end = 0; end < apple.length; end += 7) await read(apple.subarray(0, end));
   assert.deepEqual(await read(Buffer.alloc(100, 0xff)), {});
   assert.deepEqual(await read(Buffer.alloc(100)), {});
+});
+
+test('saving tags keeps changes from other devices, and never replaces a damaged file', async () => {
+  let file: string | undefined;
+  let version = 0;
+  const bucket = {
+    get: async () => { const text = file; return text === undefined ? null : { etag: String(version), json: async () => JSON.parse(text) }; },
+    put: async (key: string, value: string, { onlyIf }: { onlyIf: { etagMatches?: string } }) => {
+      assert.equal(key, TAGS_KEY);
+      if (onlyIf.etagMatches !== (file === undefined ? undefined : String(version))) return null;
+      file = value;
+      version++;
+      return {};
+    },
+  } as unknown as Bucket;
+  const change = (keys: string[], add: string[], remove: string[] = []) => changeTags(bucket, { keys, add, remove }, 1);
+
+  // Both read "no file" before either writes.
+  assert.deepEqual(await Promise.all([change(['a.mp4', 'b.mp4'], ['trip']), change(['b.mp4'], ['family'])]), [true, true]);
+  assert.deepEqual([...(await readTags(bucket)).tags].sort(), [['a.mp4', ['trip']], ['b.mp4', ['family', 'trip']]]);
+  await change(['a.mp4', 'b.mp4'], ['new'], ['trip']);
+  await change(['a.mp4'], [], ['new']);
+  assert.deepEqual([...(await readTags(bucket)).tags], [['b.mp4', ['family', 'new']]]);
+
+  file = '{"b.mp4": ["fam';
+  await assert.rejects(change(['b.mp4'], ['x']));
+  assert.equal(file, '{"b.mp4": ["fam');
+
+  assert.deepEqual(parseChange({ keys: ['a.mp4'], add: ['  big   trip '] }), { keys: ['a.mp4'], add: ['big trip'], remove: [] });
+  for (const bad of [null, {}, { keys: ['.viewer/thumb/a.mp4.jpg'], add: ['x'] }, { keys: ['a.mp4'], add: [' '] }, { keys: ['a.mp4'], add: 'x' }]) {
+    assert.equal(parseChange(bad), undefined);
+  }
 });

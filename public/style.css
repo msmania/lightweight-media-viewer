@@ -24,9 +24,10 @@ button { cursor: pointer; }
 #login p { min-height: 1.4em; margin: 0 0 auto; color: light-dark(#b3261e, #f2b8b5); }
 
 header {
-  position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 8px; background: var(--bg);
+  position: sticky; top: 0; z-index: 1; background: var(--bg);
   padding: calc(8px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) 8px calc(12px + env(safe-area-inset-left));
 }
+.bar { display: flex; align-items: center; gap: 8px; }
 #filters { display: flex; margin-right: auto; }
 header button, header select { min-height: 40px; padding: 0 12px; border: 0; border-radius: 20px; background: transparent; color: var(--muted); white-space: nowrap; }
 header select { background: var(--bg); padding: 0; }
@@ -35,12 +36,22 @@ header select { background: var(--bg); padding: 0; }
 #sort-box:focus-within { outline: 3px solid var(--accent); }
 #sort { position: absolute; inset: 0; width: 100%; opacity: 0; }
 #sort-box:has(#sort option:not(:first-child):checked) { background: var(--chip); color: var(--fg); }
-#logout { width: 40px; padding: 0; display: grid; place-content: center; }
-#logout svg { width: 22px; }
+header .icon { width: 40px; padding: 0; display: grid; place-content: center; }
+header .icon svg { width: 22px; }
+#select-count { margin-right: auto; }
+#edit-tags { background: var(--accent); color: var(--bg); font-weight: 600; }
+#edit-tags:disabled { opacity: .4; cursor: default; }
+/* The height stays the same without tags, so nothing moves under the finger. */
+#tag-bar { display: flex; margin-top: 6px; min-height: 34px; }
+#tag-filters { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+#tag-bar button { min-height: 34px; flex: none; }
+#select { margin-right: 6px; }
+#tag-filters button { border: 1px solid color-mix(in srgb, var(--muted) 45%, transparent); }
+#tag-filters :focus-visible { outline-offset: -3px; }
 header button[aria-pressed=true] { background: var(--chip); color: var(--fg); font-weight: 600; }
 
 #grid { padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
-section { content-visibility: auto; scroll-margin-top: calc(56px + env(safe-area-inset-top)); }
+section { content-visibility: auto; scroll-margin-top: calc(96px + env(safe-area-inset-top)); }
 section h2 { font-size: 16px; font-weight: 600; margin: 0; padding: 18px 12px 10px; }
 .row:first-child { padding-top: 8px; }
 .row { display: flex; flex-wrap: wrap; gap: 3px; }
@@ -49,6 +60,9 @@ section h2 { font-size: 16px; font-weight: 600; margin: 0; padding: 18px 12px 10
 .tile { position: relative; height: var(--row); min-width: 0; padding: 0; border: 0; background: var(--tile); overflow: hidden; }
 .tile:focus-visible { outline-offset: -3px; }
 .tile img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.selecting .tile::after { content: ''; position: absolute; left: 6px; bottom: 6px; width: 24px; height: 24px; border: 2px solid #fff; border-radius: 50%; background: #0006; }
+.selecting .tile[aria-pressed=true]::after { content: '✓'; background: #1a66d6; color: #fff; font-weight: 700; line-height: 20px; }
+.selecting .tile[aria-pressed=true] img { opacity: .55; }
 .tile .name { position: absolute; inset: 30px 8px auto; font-size: 11px; color: var(--muted); overflow-wrap: anywhere; text-align: left; }
 .tile .day { left: 5px; top: 5px; max-width: calc(100% - 10px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tile .time { right: 5px; bottom: 5px; }
@@ -56,7 +70,22 @@ section h2 { font-size: 16px; font-weight: 600; margin: 0; padding: 18px 12px 10
 #message { text-align: center; color: var(--muted); padding: 32px 16px; margin: 0; }
 #message:empty { display: none; }
 
-dialog { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: #000; color: #fff; overflow: hidden; }
+#tagger { width: min(360px, 92vw); max-height: 80dvh; margin: 10dvh auto auto; padding: 20px; border: 0; border-radius: 16px; background: var(--bg); color: var(--fg); }
+#tagger::backdrop { background: #0008; }
+#tagger h2 { margin: 0 0 8px; font-size: 18px; font-weight: 600; }
+#tagger-list { max-height: 36dvh; overflow-y: auto; }
+#tagger-list label { display: flex; align-items: center; gap: 12px; min-height: 42px; overflow-wrap: anywhere; }
+#tagger-list input { width: 20px; height: 20px; flex: none; margin: 0 0 0 4px; accent-color: var(--accent); }
+#tagger-new { display: flex; gap: 8px; margin-top: 8px; }
+#new-tag { flex: 1; min-width: 0; font-size: 16px; padding: 9px 12px; border: 1px solid var(--muted); border-radius: 10px; background: transparent; }
+#tagger button { min-height: 42px; padding: 0 16px; border: 0; border-radius: 10px; background: var(--chip); }
+#tagger p { margin: 8px 0; color: light-dark(#b3261e, #f2b8b5); }
+#tagger-actions { display: flex; justify-content: end; gap: 8px; margin-top: 12px; }
+#tagger #tagger-cancel { background: transparent; }
+#tagger #tagger-save { background: var(--accent); color: var(--bg); font-weight: 600; }
+#tagger-save:disabled { opacity: .4; }
+
+#viewer { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: #000; color: #fff; overflow: hidden; }
 #stage, #stage > * { position: absolute; inset: 0; width: 100%; height: 100%; }
 #stage > * { object-fit: contain; }
 #stage p { display: grid; place-content: center; margin: 0; padding: 24px; text-align: center; pointer-events: none; }
@@ -69,13 +98,13 @@ dialog { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin
 #caption { flex: 1; min-width: 0; font-size: 14px; }
 #caption div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #caption div + div { font-size: 12px; color: #ccc; }
-dialog button, dialog a { width: 48px; height: 48px; flex: none; display: grid; place-content: center; border: 0; border-radius: 50%; background: transparent; color: #fff; }
-dialog svg { width: 24px; }
+#viewer button, #viewer a { width: 48px; height: 48px; flex: none; display: grid; place-content: center; border: 0; border-radius: 50%; background: transparent; color: #fff; }
+#viewer svg { width: 24px; }
 svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.step { position: absolute; top: calc(50% - 24px); background: #0006; }
+#viewer .step { position: absolute; top: calc(50% - 24px); background: #0006; }
 #previous { left: 12px; } #next { right: 12px; }
 .step:disabled { visibility: hidden; }
-@media (hover: hover) { dialog button:hover, dialog a:hover { background: #fff3; } }
+@media (hover: hover) { #viewer button:hover, #viewer a:hover { background: #fff3; } }
 /* Touch screens swipe instead. */
-@media (hover: none) { .step { display: none; } }
-@media (max-width: 400px) { header { gap: 2px; } #filters button { padding: 0 10px; } }
+@media (hover: none) { #viewer .step { display: none; } }
+@media (max-width: 400px) { .bar { gap: 2px; } #filters button { padding: 0 10px; } }
