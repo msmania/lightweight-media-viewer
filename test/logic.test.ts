@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { rateLimit } from '../src/limit.ts';
 import { dateFromName, videoDate } from '../src/media.ts';
+import { dateTags } from '../src/mp4.ts';
 import { parseRange, resolveRange } from '../src/range.ts';
 import { createToken, MEDIA_SECONDS, passwordMatches, SESSION_SECONDS, tokenValid } from '../src/session.ts';
 
@@ -59,4 +60,28 @@ test('the login limit counts per visitor and resets each window', async () => {
   assert.equal(await attempt('b'), true);
   now = 1000;
   assert.equal(await attempt('a'), true);
+});
+
+test('recording dates are read from MP4 and QuickTime files', async () => {
+  const u32 = (n: number) => { const b = Buffer.alloc(4); b.writeUInt32BE(n); return b; };
+  const box = (type: string, ...parts: (Buffer | string)[]) => {
+    const body = Buffer.concat(parts.map((p) => Buffer.from(p as string)));
+    return Buffer.concat([u32(body.length + 8), Buffer.from(type), body]);
+  };
+  const read = (file: Buffer) => dateTags(async (offset, length) => file.subarray(offset, offset + length), file.length);
+  const mvhd = box('mvhd', u32(0), u32(Date.UTC(2023, 6, 14) / 1000 + 2082844800), Buffer.alloc(92));
+  const created = { creation_time: '2023-07-14T00:00:00.000Z' };
+  assert.deepEqual(await read(Buffer.concat([box('ftyp', 'mp42', u32(0)), box('moov', mvhd), box('mdat', 'x')])), created);
+
+  const key = 'com.apple.quicktime.creationdate';
+  const meta = box('meta', box('hdlr', u32(0)),
+    box('keys', u32(0), u32(2), box('mdta', 'other'), box('mdta', key)),
+    box('ilst', box('\0\0\0\x01', box('data', u32(1), u32(0), 'no')), box('\0\0\0\x02', box('data', u32(1), u32(0), '2023-07-14T09:00:00+0900'))));
+  const apple = Buffer.concat([box('ftyp', 'qt  ', u32(0)), box('mdat', Buffer.alloc(5000)), box('moov', mvhd, box('trak', Buffer.alloc(3000)), meta)]);
+  assert.deepEqual(await read(apple), { ...created, [key]: '2023-07-14T09:00:00+0900' });
+
+  // Damaged or cut-off files have no date, and never fail or loop.
+  for (let end = 0; end < apple.length; end += 7) await read(apple.subarray(0, end));
+  assert.deepEqual(await read(Buffer.alloc(100, 0xff)), {});
+  assert.deepEqual(await read(Buffer.alloc(100)), {});
 });

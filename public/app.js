@@ -11,6 +11,7 @@ const viewer = /** @type {HTMLDialogElement} */ ($('viewer'));
 const months = /** @type {HTMLSelectElement} */ ($('months'));
 const previous = /** @type {HTMLButtonElement} */ ($('previous'));
 const next = /** @type {HTMLButtonElement} */ ($('next'));
+const sort = /** @type {HTMLSelectElement} */ ($('sort'));
 const stage = $('stage');
 
 /** @type {Item[]} */ let all = [];
@@ -47,7 +48,18 @@ const clock = (s) => {
   return parts.map((n, i) => (i ? String(n).padStart(2, '0') : n)).join(':');
 };
 
+/** @param {number} bytes */
+const megabytes = (bytes) => `${(bytes / 1e6).toFixed(1)} MB`;
+
 // --- Library
+
+const byName = new Intl.Collator(undefined, { numeric: true });
+/** @type {Record<string, (a: Item, b: Item) => number>} */
+const orders = {
+  date: (a, b) => (a.day === b.day ? b.time - a.time : a.day < b.day ? 1 : -1),
+  size: (a, b) => b.size - a.size,
+  name: (a, b) => byName.compare(baseName(a.key), baseName(b.key)),
+};
 
 async function load() {
   const response = await fetch('/api/items').catch(() => null);
@@ -63,15 +75,15 @@ async function load() {
   const library = /** @type {{items: ApiItem[], mediaToken: string}} */ (await response.json());
   mediaToken = library.mediaToken;
   all = library.items
-    .map((item) => ({ ...item, time: Date.parse(item.taken), day: wallTime(item.taken).toISOString().slice(0, 10) }))
-    .sort((a, b) => (a.day === b.day ? b.time - a.time : a.day < b.day ? 1 : -1));
+    .map((item) => ({ ...item, time: Date.parse(item.taken), day: wallTime(item.taken).toISOString().slice(0, 10) }));
   render();
 }
 
 function render() {
-  shown = all.filter((item) => filter === 'all' || item.type === filter);
+  const byDate = sort.value === 'date';
+  shown = all.filter((item) => filter === 'all' || item.type === filter).sort(orders[sort.value]);
   $('message').textContent = shown.length ? '' : 'Nothing here yet.';
-  months.hidden = !shown.length;
+  months.hidden = !shown.length || !byDate;
 
   const grid = $('grid');
   const rowHeight = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--row'));
@@ -83,16 +95,19 @@ function render() {
     let width = 0;
     const row = document.createElement('div');
     row.className = 'row';
-    for (; end < shown.length && shown[end].day.startsWith(month); end++) {
+    for (; end < shown.length && (!byDate || shown[end].day.startsWith(month)); end++) {
       const { tile, ratio } = makeTile(shown[end], end);
       width += ratio * rowHeight;
       row.append(tile);
     }
     const section = document.createElement('section');
-    section.id = month;
-    const heading = document.createElement('h2');
-    heading.textContent = monthFormat.format(new Date(month));
-    section.append(heading, row);
+    if (byDate) {
+      section.id = month;
+      const heading = document.createElement('h2');
+      heading.textContent = monthFormat.format(new Date(month));
+      section.append(heading);
+    }
+    section.append(row);
     // An estimate for months that are off screen, so the scrollbar behaves.
     section.style.containIntrinsicSize = `auto ${Math.ceil(width / innerWidth) * rowHeight + 50}px`;
     sections.push(section);
@@ -128,11 +143,14 @@ function makeTile(item, position) {
   } else {
     showName();
   }
-  if (item.day !== shown[position - 1]?.day) {
-    const day = document.createElement('span');
-    day.className = 'day';
-    day.textContent = dayFormat.format(new Date(item.day));
-    tile.append(day);
+  const label = sort.value === 'size' ? megabytes(item.size)
+    : sort.value === 'name' ? (item.thumb ? baseName(item.key) : '')
+    : item.day !== shown[position - 1]?.day ? dayFormat.format(new Date(item.day)) : '';
+  if (label) {
+    const corner = document.createElement('span');
+    corner.className = 'day';
+    corner.textContent = label;
+    tile.append(corner);
   }
   if (item.type === 'video') {
     const time = document.createElement('span');
@@ -190,7 +208,7 @@ function show(position) {
 
   const [date, name] = [document.createElement('div'), document.createElement('div')];
   date.textContent = fullFormat.format(wallTime(item.taken));
-  name.textContent = `${baseName(item.key)} · ${(item.size / 1e6).toFixed(1)} MB`;
+  name.textContent = `${baseName(item.key)} · ${megabytes(item.size)}`;
   $('caption').replaceChildren(date, name);
   /** @type {HTMLAnchorElement} */ ($('download')).href = mediaUrl('original', item) + '?download';
   previous.disabled = position === 0;
@@ -280,6 +298,10 @@ $('filters').addEventListener('click', (event) => {
   render();
   scrollTo(0, 0);
 });
+sort.onchange = () => {
+  render();
+  scrollTo(0, 0);
+};
 months.onchange = () => $(months.value).scrollIntoView();
 $('logout').onclick = async () => {
   await fetch('/api/logout', { method: 'POST' });
