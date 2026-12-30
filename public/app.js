@@ -1,6 +1,6 @@
 /**
  * @typedef {{key: string, type: 'photo'|'video', size: number, taken: string, width?: number,
- *   height?: number, duration?: number, thumb: boolean, view: boolean}} ApiItem
+ *   height?: number, duration?: number, thumb: boolean, view: boolean, tags: string[]}} ApiItem
  * @typedef {ApiItem & {time: number, day: string}} Item
  */
 
@@ -13,10 +13,15 @@ const previous = /** @type {HTMLButtonElement} */ ($('previous'));
 const next = /** @type {HTMLButtonElement} */ ($('next'));
 const sort = /** @type {HTMLSelectElement} */ ($('sort'));
 const stage = $('stage');
+const tagger = /** @type {HTMLDialogElement} */ ($('tagger'));
+const newTag = /** @type {HTMLInputElement} */ ($('new-tag'));
 
 /** @type {Item[]} */ let all = [];
 /** @type {Item[]} */ let shown = [];
 let filter = 'all';
+/** Files need all of these to show. @type {Set<string>} */ const wantedTags = new Set();
+let selecting = false;
+/** Always among the files shown. @type {Set<Item>} */ let selected = new Set();
 let current = 0;
 /** Lets a video load without the login cookie, which iPhones sometimes leave out. */
 let mediaToken = '';
@@ -76,16 +81,36 @@ async function load() {
   mediaToken = library.mediaToken;
   all = library.items
     .map((item) => ({ ...item, time: Date.parse(item.taken), day: wallTime(item.taken).toISOString().slice(0, 10) }));
+  renderTags();
   render();
+}
+
+const allTags = () => [...new Set(all.flatMap((item) => item.tags))].sort(byName.compare);
+
+function renderTags() {
+  const tags = allTags();
+  for (const tag of wantedTags) if (!tags.includes(tag)) wantedTags.delete(tag);
+  $('tag-filters').replaceChildren(...tags.map((tag) => {
+    const chip = document.createElement('button');
+    chip.textContent = tag;
+    chip.setAttribute('aria-pressed', String(wantedTags.has(tag)));
+    chip.onclick = () => {
+      if (!wantedTags.delete(tag)) wantedTags.add(tag);
+      chip.setAttribute('aria-pressed', String(wantedTags.has(tag)));
+      render();
+      scrollTo(0, 0);
+    };
+    return chip;
+  }));
 }
 
 function render() {
   const [order, direction] = sort.value.split(' ');
   const byDate = order === 'date';
   const sign = direction === 'asc' ? 1 : -1;
-  shown = all.filter((item) => filter === 'all' || item.type === filter)
+  shown = all.filter((item) => (filter === 'all' || item.type === filter) && [...wantedTags].every((tag) => item.tags.includes(tag)))
     .sort((a, b) => sign * orders[order](a, b));
-  $('message').textContent = shown.length ? '' : 'Nothing here yet.';
+  $('message').textContent = shown.length ? '' : all.length ? 'Nothing matches.' : 'Nothing here yet.';
   months.hidden = !shown.length || !byDate;
 
   const grid = $('grid');
@@ -118,6 +143,9 @@ function render() {
   }
   grid.replaceChildren(...sections);
   months.replaceChildren(...options);
+  // What is out of sight must not be tagged by surprise.
+  selected = new Set(shown.filter((item) => selected.has(item)));
+  showSelection();
 }
 
 /** @param {Item} item @param {number} position */
@@ -164,6 +192,126 @@ function makeTile(item, position) {
   }
   return { tile, ratio };
 }
+
+// --- Selecting and tagging
+
+/** The last file tapped, where a Shift-click range starts. @type {Item | undefined} */ let anchor;
+
+function showSelection() {
+  $('main-bar').hidden = $('select').hidden = selecting;
+  $('select-bar').hidden = !selecting;
+  $('grid').classList.toggle('selecting', selecting);
+  for (const tile of /** @type {NodeListOf<HTMLElement>} */ ($('grid').querySelectorAll('.tile'))) {
+    if (selecting) tile.setAttribute('aria-pressed', String(selected.has(shown[Number(tile.dataset.position)])));
+    else tile.removeAttribute('aria-pressed');
+  }
+  $('select-count').textContent = `${selected.size} selected`;
+  $('select-all').textContent = shown.length && selected.size === shown.length ? 'Select none' : 'Select all';
+  /** @type {HTMLButtonElement} */ ($('edit-tags')).disabled = !selected.size;
+}
+
+/** @param {boolean} on */
+function setSelecting(on) {
+  selecting = on;
+  selected.clear();
+  anchor = undefined;
+  showSelection();
+}
+
+/** @param {number} position @param {boolean} range */
+function select(position, range) {
+  const item = shown[position];
+  const from = range && anchor ? shown.indexOf(anchor) : -1;
+  if (from >= 0) {
+    for (const each of shown.slice(Math.min(from, position), Math.max(from, position) + 1)) selected.add(each);
+  } else if (!selected.delete(item)) {
+    selected.add(item);
+  }
+  anchor = item;
+  showSelection();
+}
+
+$('select').onclick = () => setSelecting(true);
+$('select-end').onclick = () => setSelecting(false);
+$('select-all').onclick = () => {
+  selected = new Set(selected.size === shown.length ? [] : shown);
+  showSelection();
+};
+addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && selecting && !tagger.open) setSelecting(false);
+});
+
+/** @param {string} tag @param {'all' | 'some' | 'none'} had How many of the selected files have it. */
+function addTagRow(tag, had) {
+  const [label, box] = [document.createElement('label'), document.createElement('input')];
+  box.type = 'checkbox';
+  box.value = tag;
+  box.dataset.had = had;
+  box.checked = had === 'all';
+  box.indeterminate = had === 'some';
+  label.append(box, tag);
+  $('tagger-list').append(label);
+  return box;
+}
+const tagBoxes = () => /** @type {HTMLInputElement[]} */ ([...$('tagger-list').querySelectorAll('input')]);
+
+$('edit-tags').onclick = () => {
+  $('tagger-title').textContent = `Tags for ${selected.size} ${selected.size === 1 ? 'file' : 'files'}`;
+  $('tagger-error').textContent = '';
+  newTag.value = '';
+  $('tagger-list').replaceChildren();
+  for (const tag of allTags()) {
+    const count = [...selected].filter((item) => item.tags.includes(tag)).length;
+    addTagRow(tag, count === selected.size ? 'all' : count ? 'some' : 'none');
+  }
+  tagger.showModal();
+};
+
+/** Ticks the tag typed in the field, reusing one that differs only in upper and lower case. */
+function takeNewTag() {
+  const tag = newTag.value.normalize('NFC').replace(/\s+/g, ' ').trim();
+  newTag.value = '';
+  if (!tag) return;
+  const box = tagBoxes().find((b) => b.value.toLowerCase() === tag.toLowerCase()) ?? addTagRow(tag, 'none');
+  box.indeterminate = false;
+  box.checked = true;
+  box.scrollIntoView({ block: 'nearest' });
+}
+
+$('tagger-cancel').onclick = () => tagger.close();
+tagger.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const typed = newTag.value.trim();
+  takeNewTag();
+  if (event.submitter?.id === 'add-tag') {
+    if (!typed) newTag.focus();
+    return;
+  }
+  const add = tagBoxes().filter((b) => b.checked && b.dataset.had !== 'all').map((b) => b.value);
+  const remove = tagBoxes().filter((b) => !b.checked && !b.indeterminate && b.dataset.had !== 'none').map((b) => b.value);
+  if (!add.length && !remove.length) return tagger.close();
+
+  const items = [...selected];
+  const save = /** @type {HTMLButtonElement} */ ($('tagger-save'));
+  save.disabled = true;
+  $('tagger-error').textContent = '';
+  const response = await fetch('/api/tags', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ keys: items.map((item) => item.key), add, remove }),
+  }).catch(() => null);
+  save.disabled = false;
+  if (!response?.ok) {
+    $('tagger-error').textContent = (await response?.json().catch(() => null))?.error ?? 'Could not save. Check your connection and try again.';
+    return;
+  }
+  for (const item of items) item.tags = [...new Set(item.tags.filter((tag) => !remove.includes(tag)).concat(add))].sort();
+  tagger.close();
+  setSelecting(false);
+  const filtered = wantedTags.size;
+  renderTags();
+  if (filtered) render();
+});
 
 // --- Viewer
 
@@ -213,7 +361,9 @@ function show(position) {
   const [date, name] = [document.createElement('div'), document.createElement('div')];
   date.textContent = fullFormat.format(wallTime(item.taken));
   name.textContent = `${baseName(item.key)} · ${megabytes(item.size)}`;
-  $('caption').replaceChildren(date, name);
+  const tags = document.createElement('div');
+  tags.textContent = item.tags.map((tag) => `#${tag}`).join(' ');
+  $('caption').replaceChildren(date, name, ...(item.tags.length ? [tags] : []));
   /** @type {HTMLAnchorElement} */ ($('download')).href = mediaUrl('original', item) + '?download';
   previous.disabled = position === 0;
   next.disabled = position === shown.length - 1;
@@ -292,7 +442,10 @@ stage.addEventListener('touchcancel', () => { touch = null; stage.style.transfor
 
 $('grid').addEventListener('click', (event) => {
   const tile = /** @type {HTMLElement} */ (event.target).closest('.tile');
-  if (tile instanceof HTMLElement) openViewer(Number(tile.dataset.position));
+  if (!(tile instanceof HTMLElement)) return;
+  const position = Number(tile.dataset.position);
+  if (selecting) select(position, event.shiftKey);
+  else openViewer(position);
 });
 $('filters').addEventListener('click', (event) => {
   const chosen = /** @type {HTMLElement} */ (event.target).closest('button')?.dataset.filter;

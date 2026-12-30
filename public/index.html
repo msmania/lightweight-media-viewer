@@ -6,7 +6,7 @@
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#111214" media="(prefers-color-scheme: dark)">
-  <title>Photos</title>
+  <title>{{title}}</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/icon-180.png">
@@ -16,7 +16,7 @@
 <body>
   <form id="login" hidden>
     <img src="/icon.svg" alt="" width="64" height="64">
-    <h1>Photos</h1>
+    <h1>{{title}}</h1>
     <input type="text" name="username" value="photos" autocomplete="username" hidden>
     <input type="password" name="password" aria-label="Password" placeholder="Password" autocomplete="current-password" required>
     <button>Sign in</button>
@@ -25,24 +25,36 @@
 
   <div id="library" hidden>
     <header>
-      <div id="filters" role="group" aria-label="Show">
-        <button data-filter="all" aria-pressed="true">All</button>
-        <button data-filter="photo" aria-pressed="false">Photos</button>
-        <button data-filter="video" aria-pressed="false">Videos</button>
+      <div id="main-bar" class="bar">
+        <div id="filters" role="group" aria-label="Show">
+          <button data-filter="all" aria-pressed="true">All</button>
+          <button data-filter="photo" aria-pressed="false">Photos</button>
+          <button data-filter="video" aria-pressed="false">Videos</button>
+        </div>
+        <label id="sort-box" title="Sort">
+          <svg viewBox="0 0 24 24"><path d="M8 5v14m-4-4 4 4 4-4M16 19V5m-4 4 4-4 4 4"/></svg>
+          <select id="sort" aria-label="Sort by">
+            <option value="date desc">Newest first</option>
+            <option value="date asc">Oldest first</option>
+            <option value="size desc">Largest first</option>
+            <option value="size asc">Smallest first</option>
+            <option value="name asc">File name, A to Z</option>
+            <option value="name desc">File name, Z to A</option>
+          </select>
+        </label>
+        <select id="months" aria-label="Jump to month"></select>
+        <button id="logout" class="icon" aria-label="Sign out" title="Sign out"><svg viewBox="0 0 24 24"><path d="M10 4H5v16h5m5-4 4-4-4-4m4 4H9"/></svg></button>
       </div>
-      <label id="sort-box" title="Sort">
-        <svg viewBox="0 0 24 24"><path d="M8 5v14m-4-4 4 4 4-4M16 19V5m-4 4 4-4 4 4"/></svg>
-        <select id="sort" aria-label="Sort by">
-          <option value="date desc">Newest first</option>
-          <option value="date asc">Oldest first</option>
-          <option value="size desc">Largest first</option>
-          <option value="size asc">Smallest first</option>
-          <option value="name asc">File name, A to Z</option>
-          <option value="name desc">File name, Z to A</option>
-        </select>
-      </label>
-      <select id="months" aria-label="Jump to month"></select>
-      <button id="logout" aria-label="Sign out" title="Sign out"><svg viewBox="0 0 24 24"><path d="M10 4H5v16h5m5-4 4-4-4-4m4 4H9"/></svg></button>
+      <div id="select-bar" class="bar" hidden>
+        <button id="select-end" class="icon" aria-label="Stop selecting" title="Stop selecting"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+        <span id="select-count" role="status"></span>
+        <button id="select-all">Select all</button>
+        <button id="edit-tags">Edit tags</button>
+      </div>
+      <div id="tag-bar">
+        <button id="select">Select</button>
+        <div id="tag-filters" role="group" aria-label="Show only these tags"></div>
+      </div>
     </header>
     <main id="grid"></main>
     <p id="message" role="status"></p>
@@ -57,6 +69,23 @@
     </div>
     <button id="previous" class="step" aria-label="Previous"><svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg></button>
     <button id="next" class="step" aria-label="Next"><svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg></button>
+  </dialog>
+
+  <dialog id="tagger" aria-labelledby="tagger-title">
+    <form>
+      <h2 id="tagger-title"></h2>
+      <div id="tagger-list"></div>
+      <div id="tagger-new">
+        <input id="new-tag" aria-label="New tag" placeholder="New tag" maxlength="50" autocomplete="off">
+        <!-- First of the two submit buttons, so Enter in the field adds the tag. -->
+        <button id="add-tag">Add</button>
+      </div>
+      <p id="tagger-error" role="alert"></p>
+      <div id="tagger-actions">
+        <button type="button" id="tagger-cancel">Cancel</button>
+        <button id="tagger-save">Save</button>
+      </div>
+    </form>
   </dialog>
 </body>
 </html>

@@ -4,8 +4,8 @@ A small private photo and video viewer for a Cloudflare R2 bucket: a timeline
 by month, a full-screen viewer with swiping, and one password. It runs as one
 Cloudflare Worker or as a container, with no database.
 
-- The bucket is the source of truth. Whatever you upload appears; the viewer
-  never writes to the bucket.
+- The bucket is the source of truth. Whatever you upload appears. The viewer
+  writes one file to it, `.viewer/tags.json`, and only when you edit tags.
 - `prepare-media` runs on your computer. It makes thumbnails, reads capture
   dates, and converts what browsers often cannot play (HEVC, HDR, HEIC) into
   copies. Everything it makes goes into `.viewer/`; originals are not changed.
@@ -19,7 +19,8 @@ Needs [Node](https://nodejs.org) 22.18 or later, and ffmpeg (Windows:
 2. Put your bucket's name in `wrangler.jsonc` (`bucket_name`).
 3. `npx wrangler login`
 4. `npm run deploy`, which prints the address of the site
-5. `npx wrangler secret put APP_PASSWORD`, with a long random password (12
+5. Optional: change the site's title (`APP_TITLE` in `wrangler.jsonc`)
+6. `npx wrangler secret put APP_PASSWORD`, with a long random password (12
    characters at least). Until it is set, the site refuses every request.
 
 Changing the password signs out every device. Keep the bucket itself private:
@@ -35,7 +36,8 @@ listens for HTTP on port 8080, stores nothing, and needs these variables:
 | `APP_PASSWORD` | A long random password, 12 characters at least |
 | `S3_ENDPOINT` | `https://<account id>.r2.cloudflarestorage.com` |
 | `S3_BUCKET` | Your bucket's name |
-| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | From an R2 API token with **Object Read only**, limited to this bucket |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | From an R2 API token with **Object Read & Write**, limited to this bucket. **Object Read only** also works, but then tags cannot be saved |
+| `APP_TITLE` | Optional: the site's title, instead of "Photos" |
 
 ```
 docker run -p 8080:8080 --env-file .env ghcr.io/msmania/lightweight-media-viewer
@@ -79,6 +81,17 @@ scripts/vp9-to-h264.sh /path/to/videos r2:video-archive/videos
 It converts VP9 videos to H.264 in `/path/to/videos-h264`, makes thumbnails, and
 uploads what the bucket does not have yet. Unlike `prepare-media`, it uploads the
 converted video instead of the VP9 one, and leaves HEVC videos as they are.
+
+## Tags
+
+Press **Select**, choose files (Shift-click takes a range, **Select all** takes
+everything the current filters show), then **Edit tags**. A dash means that only
+some of the files have the tag. The tags in the header filter the page; with
+several chosen, only files that have all of them show.
+
+Tags belong to a file's path, so moving or renaming a file in the bucket loses
+them. Unlike the rest of `.viewer/`, `tags.json` cannot be made again: keep it if
+you clear that folder.
 
 ## Develop
 

@@ -9,6 +9,7 @@ import type { ReadableStream as NodeStream } from 'node:stream/web';
 import { rateLimit } from './limit.ts';
 import { s3Bucket } from './s3.ts';
 import { MIN_PASSWORD } from './session.ts';
+import { withTitle } from './title.ts';
 import { handle, type Env } from './worker.ts';
 
 const missing = ['APP_PASSWORD', 'S3_ENDPOINT', 'S3_BUCKET', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY'].filter((n) => !process.env[n]);
@@ -34,7 +35,9 @@ const TYPES: Record<string, string> = {
 const pages = new Map(readdirSync('public').flatMap((name) => {
   const type = TYPES[name.slice(name.lastIndexOf('.') + 1)];
   if (!type) return [];
-  const body = readFileSync(`public/${name}`);
+  const file = readFileSync(`public/${name}`);
+  const format = name.endsWith('.html') ? 'html' : name.endsWith('.webmanifest') ? 'json' : undefined;
+  const body = format ? Buffer.from(withTitle(file.toString(), process.env.APP_TITLE, format)) : file;
   const etag = `"${createHash('sha256').update(body).digest('hex').slice(0, 32)}"`;
   return [[name === 'index.html' ? '/' : `/${name}`, { type, body, etag }] as const];
 }));
@@ -52,13 +55,14 @@ function servePage(request: Request, pathname: string): Response {
   return new Response(request.method === 'HEAD' ? null : page.body, { headers });
 }
 
-const MAX_BODY = 4096; // Only the login form sends one.
+/** Room for the names of some 40,000 files to tag; everything else is a login form. */
+const maxBody = (req: IncomingMessage) => (req.url === '/api/tags' ? 4 << 20 : 4096);
 async function readBody(req: IncomingMessage): Promise<Buffer | null> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req as AsyncIterable<Buffer>) {
     size += chunk.length;
-    if (size > MAX_BODY) return null;
+    if (size > maxBody(req)) return null;
     chunks.push(chunk);
   }
   return Buffer.concat(chunks);
