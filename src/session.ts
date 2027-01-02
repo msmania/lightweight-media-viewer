@@ -1,5 +1,5 @@
-// A token is "<expiry>.<HMAC of purpose and expiry>", keyed by the password, so
-// changing the password signs every device out. The session cookie opens
+// A token is "<expiry>.<HMAC of purpose and expiry>", keyed by the account's
+// password, so changing a password signs out every device that used it. The session cookie opens
 // everything; a media token goes in video addresses and opens only /media/.
 const encoder = new TextEncoder();
 export const SESSION_SECONDS = 90 * 24 * 3600;
@@ -18,7 +18,7 @@ export async function passwordMatches(given: string, expected: string): Promise<
   return crypto.subtle.verify('HMAC', await importKey(expected), mac, message);
 }
 
-type Purpose = 'session' | 'media';
+export type Purpose = 'session' | 'media';
 // Sessions sign the bare expiry, which keeps devices signed in from before media tokens existed.
 const signedText = (purpose: Purpose, expiry: string) => encoder.encode(purpose === 'session' ? expiry : `${purpose}:${expiry}`);
 

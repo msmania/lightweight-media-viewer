@@ -25,6 +25,7 @@ let selecting = false;
 let current = 0;
 /** Lets a video load without the login cookie, which iPhones sometimes leave out. */
 let mediaToken = '';
+let mayEdit = false;
 
 /** @param {string} kind @param {Item} item */
 const mediaUrl = (kind, item) => `/media/${kind}/${item.key.split('/').map(encodeURIComponent).join('/')}`;
@@ -77,8 +78,10 @@ async function load() {
     $('message').textContent = problem?.error ?? 'Could not load the library. Check your connection and reload.';
     return;
   }
-  const library = /** @type {{items: ApiItem[], mediaToken: string}} */ (await response.json());
+  const library = /** @type {{items: ApiItem[], mediaToken: string, download: boolean, edit: boolean}} */ (await response.json());
   mediaToken = library.mediaToken;
+  mayEdit = library.edit;
+  $('download').hidden = !library.download;
   all = library.items
     .map((item) => ({ ...item, time: Date.parse(item.taken), day: wallTime(item.taken).toISOString().slice(0, 10) }));
   renderTags();
@@ -90,6 +93,7 @@ const allTags = () => [...new Set(all.flatMap((item) => item.tags))].sort(byName
 function renderTags() {
   const tags = allTags();
   for (const tag of wantedTags) if (!tags.includes(tag)) wantedTags.delete(tag);
+  $('tag-bar').hidden = !mayEdit && !tags.length;
   $('tag-filters').replaceChildren(...tags.map((tag) => {
     const chip = document.createElement('button');
     chip.textContent = tag;
@@ -198,7 +202,8 @@ function makeTile(item, position) {
 /** The last file tapped, where a Shift-click range starts. @type {Item | undefined} */ let anchor;
 
 function showSelection() {
-  $('main-bar').hidden = $('select').hidden = selecting;
+  $('main-bar').hidden = selecting;
+  $('select').hidden = selecting || !mayEdit;
   $('select-bar').hidden = !selecting;
   $('grid').classList.toggle('selecting', selecting);
   for (const tile of /** @type {NodeListOf<HTMLElement>} */ ($('grid').querySelectorAll('.tile'))) {
@@ -349,7 +354,7 @@ function show(position) {
     // Tells a server problem from a format that this browser cannot show.
     const check = await fetch(url, { headers: { range: 'bytes=0-1' }, cache: 'no-store' }).catch(() => null);
     note.textContent = check?.ok
-      ? 'This browser could not play or show this file. Download it, or run prepare-media and upload again.'
+      ? `This browser could not play or show this file.${$('download').hidden ? '' : ' Download it, or run prepare-media and upload again.'}`
       : check?.status === 401 ? 'You are signed out. Reload the page.' : 'The server could not send this file.';
     const details = document.createElement('small');
     details.textContent = `Browser: ${reason} · Server: ${check ? `${check.status} ${check.headers.get('content-range') ?? ''} ${check.headers.get('content-type')}` : 'no answer'}`;

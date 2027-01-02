@@ -23,7 +23,7 @@ Needs [Node](https://nodejs.org) 22.18 or later, and ffmpeg (Windows:
 6. `npx wrangler secret put APP_PASSWORD`, with a long random password (12
    characters at least). Until it is set, the site refuses every request.
 
-Changing the password signs out every device. Keep the bucket itself private:
+Changing a password signs out every device that used it. Keep the bucket itself private:
 leave its `r2.dev` address and custom domains off.
 
 ## Or run the container
@@ -37,6 +37,7 @@ listens for HTTP on port 8080, stores nothing, and needs these variables:
 | `S3_ENDPOINT` | `https://<account id>.r2.cloudflarestorage.com` |
 | `S3_BUCKET` | Your bucket's name |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | From an R2 API token with **Object Read & Write**, limited to this bucket. **Object Read only** also works, but then tags cannot be saved |
+| `ACCOUNTS` | Optional: more passwords with fewer rights, see [Sharing](#sharing) |
 | `APP_TITLE` | Optional: the site's title, instead of "Photos" |
 
 ```
@@ -92,6 +93,35 @@ several chosen, only files that have all of them show.
 Tags belong to a file's path, so moving or renaming a file in the bucket loses
 them. Unlike the rest of `.viewer/`, `tags.json` cannot be made again: keep it if
 you clear that folder.
+
+## Sharing
+
+`APP_PASSWORD` is yours and allows everything. To let others in, set `ACCOUNTS`
+to a JSON list on one line (on Cloudflare, `npx wrangler secret put ACCOUNTS`).
+Everyone uses the same address, and the password decides what they get:
+
+```
+ACCOUNTS=[{"name":"family","password":"a-long-password","download":true},{"name":"friends","password":"another-long-one","onlyTags":["shared"],"exceptTags":["secret"]}]
+```
+
+| Field | Meaning |
+| --- | --- |
+| `name` | For you; it shows only in the server's log |
+| `password` | 12 characters at least, different for each account |
+| `download` | `true` allows downloading originals. Default `false` |
+| `edit` | `true` allows editing tags. Default `false`; not possible together with the two below |
+| `onlyTags` | Shows only files with at least one of these tags |
+| `exceptTags` | Hides files with any of these tags, even if `onlyTags` matches |
+
+Upper and lower case do not matter in tags. A mistake in `ACCOUNTS` stops the
+viewer with a message, rather than showing too much.
+
+- With only `exceptTags`, a new upload is visible until you tag it. Use
+  `onlyTags` when that matters.
+- Without `download`, there is no download button and the server sends converted
+  copies where they exist. Files without one, which includes ordinary H.264
+  videos, still have to be sent as they are to be shown. Someone determined can
+  save those, along with any location stored in them.
 
 ## Develop
 
