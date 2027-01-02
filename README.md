@@ -98,34 +98,29 @@ you clear that folder.
 
 `APP_PASSWORD` is yours and allows everything. To let others in, set `ACCOUNTS`
 (on Cloudflare, `npx wrangler secret put ACCOUNTS`). Everyone uses the same
-address, and the password decides what they get. Each account is
-`name;password;roles`, with `|` between accounts:
+address, and the password decides what they get. Each account is a name, a
+password and any roles, separated by `,`, with `;` between accounts:
 
 ```
-ACCOUNTS=family;a-long-password;dl|friends;another-long-one;+shared:!secret
+ACCOUNTS=family,a-long-password,dl;friends,another-long-one,+shared,+trip,!secret
 ```
 
 In a shell or a YAML file, put the whole value in single quotes.
 
 The name shows only in the server's log. A password needs 12 characters at
-least, is different for each account, and cannot contain `;` or `|`. Roles are
-optional and separated by commas; without any, an account sees every file.
+least, is different for each account, and cannot contain `,` or `;`. Without any
+roles, an account sees every file and can change nothing.
 
 | Role | Meaning |
 | --- | --- |
 | `dl` | May download originals |
-| `edit` | May edit tags; not possible together with tag roles |
-| `+shared` | Sees only files with this tag |
-| `!secret` | Sees only files without this tag |
-| `+shared:!secret` | Joined by `:`, all of them must hold |
-| `+trip:!secret,+family` | Separated by `,`, either one is enough |
+| `edit` | May edit tags; not possible together with the two below |
+| `+shared` | Sees only files with this tag. With several, one of them is enough |
+| `!secret` | Never sees files with this tag, even if a `+` tag matches |
 
-Mind the last one: it shows a file tagged both `family` and `secret`. Repeat
-`:!secret` in each role to hide it everywhere.
-
-Upper and lower case do not matter in tags. Tags that contain `,` `:` `;` or `|`
-cannot be used here. A mistake in `ACCOUNTS` stops the viewer with a message,
-rather than showing too much.
+The order of roles does not matter, nor do upper and lower case in tags. Tags
+that contain `,` or `;` cannot be used here. A mistake in `ACCOUNTS` stops the
+viewer with a message, rather than showing too much.
 
 - With only `!` tags, a new upload is visible until you tag it. Use a `+` tag
   when that matters.

@@ -138,7 +138,7 @@ test('each account gets only what it was given', async () => {
   const passwords = { guest: 'guest-password', friend: 'friend-password', family: 'family-password' };
   const env = {
     BUCKET: bucket, APP_PASSWORD: 'owner-password', LOGIN_LIMIT: { limit: async () => ({ success: true }) },
-    ACCOUNTS: `guest;${passwords.guest};+shared:!Secret|friend;${passwords.friend};!secret | family;${passwords.family};dl`,
+    ACCOUNTS: `guest,${passwords.guest},+shared,!Secret;friend,${passwords.friend},!secret ; family,${passwords.family},dl`,
   };
   const as = async (password: string) => {
     const login = await handle(new Request('http://x/api/login', { method: 'POST', body: JSON.stringify({ password }) }), env, 'ip');
@@ -175,18 +175,17 @@ test('each account gets only what it was given', async () => {
 
 test('doubtful account settings are refused, without quoting a password', () => {
   const owner = 'owner-password';
-  const good = 'a;secret-password';
+  const good = 'a,secret-password';
   assert.equal(readAccounts(owner, undefined).length, 1);
-  assert.equal(readAccounts(owner, `${good}|b;another-password;dl,edit`).length, 3);
+  assert.equal(readAccounts(owner, `${good};b,another-password,dl,edit;`).length, 3);
   for (const bad of [
-    'a', ';secret-password', 'a;short', `a;${owner}`, `${good}|`, `${good}|b;secret-password`, `${good}|a;another-password`, `${good};dl;dl`,
-    ...['d1', 'dl,', 'shared', '+', '+shared:', '+shared:secret', '+shared,!secret', 'edit,+shared', 'DL'].map((roles) => `${good};${roles}`),
+    'a', ',secret-password', 'a,short', `a,${owner}`, `${good};b,secret-password`, `${good};a,another-password`, 'a;secret-password',
+    ...['d1', 'DL', 'dl,', 'shared', '+', '! ', '+shared,secret', 'edit,+shared'].map((roles) => `${good},${roles}`),
   ]) {
     assert.throws(() => readAccounts(owner, bad), (e: Error) => e instanceof SettingsError && !/secret-password|owner-password/.test(e.message), bad);
   }
 
-  const sees = (roles: string, ...tags: string[]) => maySee(readAccounts(owner, `${good};${roles}`)[1]!, tags);
-  assert.deepEqual([sees('+a:+b', 'a'), sees('+a:+b', 'A', 'b'), sees('+a:+b', 'a', 'b', 'c')], [false, true, true]);
-  assert.deepEqual([sees('+a:!x,+b', 'a'), sees('+a:!x,+b', 'a', 'x'), sees('+a:!x,+b', 'b', 'x'), sees('+a:!x,+b')], [true, false, true, false]);
-  assert.deepEqual([sees('!x:!y'), sees('!x:!y', 'y'), sees('dl', 'x')], [true, false, true]);
+  const sees = (roles: string, ...tags: string[]) => maySee(readAccounts(owner, `${good},${roles}`)[1]!, tags);
+  assert.deepEqual([sees('!x,+a,+b', 'a'), sees('!x,+a,+b', 'B', 'c'), sees('!x,+a,+b', 'a', 'x'), sees('!x,+a,+b')], [true, true, false, false]);
+  assert.deepEqual([sees('!x,!y'), sees('!x,!y', 'y'), sees('dl', 'x')], [true, false, true]);
 });
