@@ -11,7 +11,7 @@ export interface Env {
   BUCKET: Bucket;
   LOGIN_LIMIT: { limit(options: { key: string }): Promise<{ success: boolean }> };
   APP_PASSWORD?: string;
-  /** More accounts, as JSON. See accounts.ts. */
+  /** More accounts. See accounts.ts. */
   ACCOUNTS?: string;
   /** How many videos one listing may open to read their dates. No limit when absent. */
   maxDateLookups?: number;

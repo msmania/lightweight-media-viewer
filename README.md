@@ -97,28 +97,39 @@ you clear that folder.
 ## Sharing
 
 `APP_PASSWORD` is yours and allows everything. To let others in, set `ACCOUNTS`
-to a JSON list on one line (on Cloudflare, `npx wrangler secret put ACCOUNTS`).
-Everyone uses the same address, and the password decides what they get:
+(on Cloudflare, `npx wrangler secret put ACCOUNTS`). Everyone uses the same
+address, and the password decides what they get. Each account is
+`name;password;roles`, with `|` between accounts:
 
 ```
-ACCOUNTS=[{"name":"family","password":"a-long-password","download":true},{"name":"friends","password":"another-long-one","onlyTags":["shared"],"exceptTags":["secret"]}]
+ACCOUNTS=family;a-long-password;dl|friends;another-long-one;+shared:!secret
 ```
 
-| Field | Meaning |
+In a shell or a YAML file, put the whole value in single quotes.
+
+The name shows only in the server's log. A password needs 12 characters at
+least, is different for each account, and cannot contain `;` or `|`. Roles are
+optional and separated by commas; without any, an account sees every file.
+
+| Role | Meaning |
 | --- | --- |
-| `name` | For you; it shows only in the server's log |
-| `password` | 12 characters at least, different for each account |
-| `download` | `true` allows downloading originals. Default `false` |
-| `edit` | `true` allows editing tags. Default `false`; not possible together with the two below |
-| `onlyTags` | Shows only files with at least one of these tags |
-| `exceptTags` | Hides files with any of these tags, even if `onlyTags` matches |
+| `dl` | May download originals |
+| `edit` | May edit tags; not possible together with tag roles |
+| `+shared` | Sees only files with this tag |
+| `!secret` | Sees only files without this tag |
+| `+shared:!secret` | Joined by `:`, all of them must hold |
+| `+trip:!secret,+family` | Separated by `,`, either one is enough |
 
-Upper and lower case do not matter in tags. A mistake in `ACCOUNTS` stops the
-viewer with a message, rather than showing too much.
+Mind the last one: it shows a file tagged both `family` and `secret`. Repeat
+`:!secret` in each role to hide it everywhere.
 
-- With only `exceptTags`, a new upload is visible until you tag it. Use
-  `onlyTags` when that matters.
-- Without `download`, there is no download button and the server sends converted
+Upper and lower case do not matter in tags. Tags that contain `,` `:` `;` or `|`
+cannot be used here. A mistake in `ACCOUNTS` stops the viewer with a message,
+rather than showing too much.
+
+- With only `!` tags, a new upload is visible until you tag it. Use a `+` tag
+  when that matters.
+- Without `dl`, there is no download button and the server sends converted
   copies where they exist. Files without one, which includes ordinary H.264
   videos, still have to be sent as they are to be shown. Someone determined can
   save those, along with any location stored in them.

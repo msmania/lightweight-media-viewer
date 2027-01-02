@@ -4,7 +4,7 @@ import { rateLimit } from '../src/limit.ts';
 import { dateFromName, videoDate } from '../src/media.ts';
 import { dateTags } from '../src/mp4.ts';
 import { parseRange, resolveRange } from '../src/range.ts';
-import { readAccounts, SettingsError } from '../src/accounts.ts';
+import { maySee, readAccounts, SettingsError } from '../src/accounts.ts';
 import type { Bucket } from '../src/bucket.ts';
 import { changeTags, parseChange, readTags, TAGS_KEY } from '../src/tags.ts';
 import { createToken, MEDIA_SECONDS, passwordMatches, SESSION_SECONDS, tokenValid } from '../src/session.ts';
@@ -138,11 +138,7 @@ test('each account gets only what it was given', async () => {
   const passwords = { guest: 'guest-password', friend: 'friend-password', family: 'family-password' };
   const env = {
     BUCKET: bucket, APP_PASSWORD: 'owner-password', LOGIN_LIMIT: { limit: async () => ({ success: true }) },
-    ACCOUNTS: JSON.stringify([
-      { name: 'guest', password: passwords.guest, onlyTags: ['shared'], exceptTags: ['Secret'] },
-      { name: 'friend', password: passwords.friend, exceptTags: ['secret'] },
-      { name: 'family', password: passwords.family, download: true },
-    ]),
+    ACCOUNTS: `guest;${passwords.guest};+shared:!Secret|friend;${passwords.friend};!secret | family;${passwords.family};dl`,
   };
   const as = async (password: string) => {
     const login = await handle(new Request('http://x/api/login', { method: 'POST', body: JSON.stringify({ password }) }), env, 'ip');
@@ -164,7 +160,7 @@ test('each account gets only what it was given', async () => {
   assert.equal(await status(family, '/media/thumb/both.mp4'), 200);
   for (const hidden of ['caf%C3%A9.jpg', 'cafe%CC%81.jpg', 'x%2F..%2Fboth.mp4']) assert.equal(await status(friend, '/media/original/' + hidden), 404);
 
-  // Originals only without "download", and only to show a file that has no converted copy.
+  // Without "dl", originals only to show a file that has no converted copy.
   assert.equal(await status(friend, '/media/original/open.mp4'), 200);
   assert.equal(await status(friend, '/media/original/open.mp4?download'), 403);
   assert.equal(await status(friend, '/media/original/shared.mp4'), 403);
@@ -179,13 +175,18 @@ test('each account gets only what it was given', async () => {
 
 test('doubtful account settings are refused, without quoting a password', () => {
   const owner = 'owner-password';
-  const good = { name: 'a', password: 'secret-password' };
+  const good = 'a;secret-password';
   assert.equal(readAccounts(owner, undefined).length, 1);
-  assert.equal(readAccounts(owner, JSON.stringify([good])).length, 2);
+  assert.equal(readAccounts(owner, `${good}|b;another-password;dl,edit`).length, 3);
   for (const bad of [
-    '[{"password":"secret-password"', good, [{ ...good, exceptTag: ['x'] }], [{ ...good, exceptTags: 'x' }], [{ ...good, onlyTags: [] }], [{ ...good, onlyTags: [' '] }],
-    [{ ...good, download: 'false' }], [{ ...good, edit: true, onlyTags: ['x'] }], [{ ...good, password: 'short' }], [{ ...good, password: owner }], [good, { ...good, name: 'b' }], [null],
+    'a', ';secret-password', 'a;short', `a;${owner}`, `${good}|`, `${good}|b;secret-password`, `${good}|a;another-password`, `${good};dl;dl`,
+    ...['d1', 'dl,', 'shared', '+', '+shared:', '+shared:secret', '+shared,!secret', 'edit,+shared', 'DL'].map((roles) => `${good};${roles}`),
   ]) {
-    assert.throws(() => readAccounts(owner, typeof bad === 'string' ? bad : JSON.stringify(bad)), (e: Error) => e instanceof SettingsError && !/secret-password|owner-password/.test(e.message));
+    assert.throws(() => readAccounts(owner, bad), (e: Error) => e instanceof SettingsError && !/secret-password|owner-password/.test(e.message), bad);
   }
+
+  const sees = (roles: string, ...tags: string[]) => maySee(readAccounts(owner, `${good};${roles}`)[1]!, tags);
+  assert.deepEqual([sees('+a:+b', 'a'), sees('+a:+b', 'A', 'b'), sees('+a:+b', 'a', 'b', 'c')], [false, true, true]);
+  assert.deepEqual([sees('+a:!x,+b', 'a'), sees('+a:!x,+b', 'a', 'x'), sees('+a:!x,+b', 'b', 'x'), sees('+a:!x,+b')], [true, false, true, false]);
+  assert.deepEqual([sees('!x:!y'), sees('!x:!y', 'y'), sees('dl', 'x')], [true, false, true]);
 });
