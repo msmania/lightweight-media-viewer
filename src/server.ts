@@ -6,9 +6,9 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as NodeStream } from 'node:stream/web';
+import { readAccounts } from './accounts.ts';
 import { rateLimit } from './limit.ts';
 import { s3Bucket } from './s3.ts';
-import { MIN_PASSWORD } from './session.ts';
 import { withTitle } from './title.ts';
 import { handle, type Env } from './worker.ts';
 
@@ -17,12 +17,16 @@ if (missing.length) {
   console.error(`Set these environment variables: ${missing.join(', ')}`);
   process.exit(1);
 }
-if (process.env.APP_PASSWORD!.length < MIN_PASSWORD) {
-  console.error(`APP_PASSWORD needs at least ${MIN_PASSWORD} characters.`);
+try {
+  const names = readAccounts(process.env.APP_PASSWORD, process.env.ACCOUNTS).map((a) => a.name);
+  console.log(`Accounts: ${names.join(', ')}`);
+} catch (e) {
+  console.error((e as Error).message);
   process.exit(1);
 }
 const env: Env = {
   APP_PASSWORD: process.env.APP_PASSWORD,
+  ACCOUNTS: process.env.ACCOUNTS,
   BUCKET: s3Bucket(process.env.S3_ENDPOINT!, process.env.S3_BUCKET!),
   LOGIN_LIMIT: rateLimit(10, 60_000),
 };

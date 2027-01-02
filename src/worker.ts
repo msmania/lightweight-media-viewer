@@ -1,15 +1,18 @@
+import { accountByPassword, accountByToken, limited, maySee, readAccounts, SettingsError, type Account } from './accounts.ts';
 import { WriteDenied, type Bucket, type StoredObject } from './bucket.ts';
 import { contentType, DERIVED, extension, INDEX_PREFIX, mediaType, thumbKey, viewKey, videoDate, type IndexFile } from './media.ts';
 import { dateTags } from './mp4.ts';
 import { parseRange, resolveRange } from './range.ts';
-import { createToken, MIN_PASSWORD, passwordMatches, SESSION_SECONDS, tokenValid } from './session.ts';
-import { changeTags, parseChange, readTags } from './tags.ts';
+import { createToken, SESSION_SECONDS } from './session.ts';
+import { changeTags, parseChange, readTags, tagKey } from './tags.ts';
 import { withTitle } from './title.ts';
 
 export interface Env {
   BUCKET: Bucket;
   LOGIN_LIMIT: { limit(options: { key: string }): Promise<{ success: boolean }> };
   APP_PASSWORD?: string;
+  /** More accounts. See accounts.ts. */
+  ACCOUNTS?: string;
   /** How many videos one listing may open to read their dates. No limit when absent. */
   maxDateLookups?: number;
 }
@@ -48,41 +51,51 @@ async function titled(request: Request, env: WorkerEnv, format: 'html' | 'json')
 /** `ip` is who is asking, as far as the caller can vouch for it. */
 export async function handle(request: Request, env: Env, ip: string): Promise<Response> {
   const { pathname, searchParams } = new URL(request.url);
-  const password = env.APP_PASSWORD;
-  if (!password || password.length < MIN_PASSWORD) {
-    return json({ error: `Set the APP_PASSWORD secret to at least ${MIN_PASSWORD} characters.` }, 500);
+  let accounts: Account[];
+  try {
+    accounts = readAccounts(env.APP_PASSWORD, env.ACCOUNTS);
+  } catch (e) {
+    if (e instanceof SettingsError) return json({ error: e.message }, 500);
+    throw e;
   }
 
-  if (pathname === '/api/login' && request.method === 'POST') return login(request, env, password, ip);
+  if (pathname === '/api/login' && request.method === 'POST') return login(request, env, accounts, ip);
 
   const token = /(?:^|;\s*)session=([^;]*)/.exec(request.headers.get('cookie') ?? '')?.[1];
   // iPhones sometimes leave the cookie out of a video's later requests.
-  const allowed = (await tokenValid('session', token, password)) ||
-    (pathname.startsWith('/media/') && (await tokenValid('media', searchParams.get('token'), password)));
-  if (!allowed) return json({ error: 'Not signed in' }, 401);
+  const account = (await accountByToken(accounts, 'session', token)) ??
+    (pathname.startsWith('/media/') ? await accountByToken(accounts, 'media', searchParams.get('token')) : undefined);
+  if (!account) return json({ error: 'Not signed in' }, 401);
 
   if (pathname === '/api/logout' && request.method === 'POST') {
     return json({ ok: true }, 200, { 'set-cookie': cookie('', 0) });
   }
-  if (pathname === '/api/tags' && request.method === 'POST') return saveTags(request, env.BUCKET);
+  if (pathname === '/api/tags' && request.method === 'POST') {
+    return account.edit ? saveTags(request, env.BUCKET) : json({ error: 'This account cannot edit tags.' }, 403);
+  }
   if (request.method !== 'GET' && request.method !== 'HEAD') return json({ error: 'Method not allowed' }, 405);
   if (pathname === '/api/items') {
-    return json({ items: await listItems(env.BUCKET, env.maxDateLookups), mediaToken: await createToken('media', password) });
+    return json({
+      items: await listItems(env.BUCKET, account, env.maxDateLookups),
+      mediaToken: await createToken('media', account.password),
+      download: account.download,
+      edit: account.edit,
+    });
   }
 
   const m = /^\/media\/(thumb|view|original)\/(.+)$/.exec(pathname);
-  if (m) return serveMedia(request, env.BUCKET, m[1]!, m[2]!);
+  if (m) return serveMedia(request, env.BUCKET, account, m[1]!, m[2]!);
   return json({ error: 'Not found' }, 404);
 }
 
-async function login(request: Request, env: Env, password: string, ip: string): Promise<Response> {
+async function login(request: Request, env: Env, accounts: Account[], ip: string): Promise<Response> {
   const { success } = await env.LOGIN_LIMIT.limit({ key: ip });
   if (!success) return json({ error: 'Too many attempts. Wait a minute.' }, 429);
   const body = await request.json<{ password?: unknown }>().catch(() => null);
-  if (typeof body?.password !== 'string' || !(await passwordMatches(body.password, password))) {
-    return json({ error: 'Wrong password' }, 401);
-  }
-  return json({ ok: true }, 200, { 'set-cookie': cookie(await createToken('session', password), SESSION_SECONDS) });
+  const account = typeof body?.password === 'string' ? await accountByPassword(accounts, body.password) : undefined;
+  if (!account) return json({ error: 'Wrong password' }, 401);
+  console.log(`Signed in: ${account.name}`);
+  return json({ ok: true }, 200, { 'set-cookie': cookie(await createToken('session', account.password), SESSION_SECONDS) });
 }
 
 async function saveTags(request: Request, bucket: Bucket): Promise<Response> {
@@ -91,7 +104,9 @@ async function saveTags(request: Request, bucket: Bucket): Promise<Response> {
   const change = isJson && parseChange(await request.json().catch(() => null));
   if (!change) return json({ error: 'Bad request' }, 400);
   try {
-    if (await changeTags(bucket, change)) return json({ ok: true });
+    const saved = await changeTags(bucket, change);
+    recentTags = undefined;
+    if (saved) return json({ ok: true });
     return json({ error: 'Another device is saving tags. Try again.' }, 409);
   } catch (e) {
     console.error('Could not save tags:', e);
@@ -115,15 +130,18 @@ async function listAll(bucket: Bucket, prefix?: string): Promise<StoredObject[]>
 }
 
 /** The bucket decides what exists; the index files only add details to it. */
-async function listItems(bucket: Bucket, maxDateLookups = Infinity) {
-  const [objects, indexObjects, tags] = await Promise.all([
+async function listItems(bucket: Bucket, account: Account, maxDateLookups = Infinity) {
+  const [allObjects, indexObjects, tags] = await Promise.all([
     listOriginals(bucket),
     listAll(bucket, INDEX_PREFIX),
     readTags(bucket).then((file) => file.tags, (e: unknown) => {
+      // Without the tags there is no telling what this account may see.
+      if (limited(account)) throw e;
       console.error('Showing no tags:', e);
       return new Map<string, string[]>();
     }),
   ]);
+  const objects = allObjects.filter((o) => maySee(account, tags.get(tagKey(o.key))));
   // Names are timestamps, so later runs override earlier ones.
   const files = await Promise.all(
     indexObjects.map(async ({ key }) => (await bucket.get(key))?.json<IndexFile>().catch(() => {
@@ -154,7 +172,7 @@ async function listItems(bucket: Bucket, maxDateLookups = Infinity) {
       duration: entry?.duration,
       thumb: Boolean(entry),
       view: entry?.view ?? false,
-      tags: tags.get(key) ?? [],
+      tags: tags.get(tagKey(key)) ?? [],
     };
   });
 }
@@ -196,14 +214,29 @@ async function listOriginals(bucket: Bucket): Promise<StoredObject[]> {
   return root.concat(...(await Promise.all(folders.map((f) => listAll(bucket, f)))));
 }
 
-async function serveMedia(request: Request, bucket: Bucket, kind: string, encoded: string): Promise<Response> {
+/** One page asks for hundreds of thumbnails, so these seconds save reading the tags for each. */
+const TAGS_SECONDS = 5;
+let recentTags: { tags: Map<string, string[]>; until: number } | undefined;
+
+async function mayOpen(bucket: Bucket, account: Account, key: string): Promise<boolean> {
+  if (!limited(account)) return true;
+  if (!recentTags || recentTags.until < Date.now()) {
+    recentTags = { tags: (await readTags(bucket)).tags, until: Date.now() + TAGS_SECONDS * 1000 };
+  }
+  return maySee(account, recentTags.tags.get(tagKey(key)));
+}
+
+async function serveMedia(request: Request, bucket: Bucket, account: Account, kind: string, encoded: string): Promise<Response> {
   let original: string;
   try {
     original = decodeURIComponent(encoded);
   } catch {
     return json({ error: 'Bad path' }, 400);
   }
-  if (original.startsWith(DERIVED) || !mediaType(original)) return json({ error: 'Not found' }, 404);
+  // Dots could name a file by a path that its tags are not listed under.
+  const roundabout = original.split('/').some((part) => part === '.' || part === '..');
+  if (original.startsWith(DERIVED) || roundabout || !mediaType(original)) return json({ error: 'Not found' }, 404);
+  if (!(await mayOpen(bucket, account, original))) return json({ error: 'Not found' }, 404);
   const key = kind === 'thumb' ? thumbKey(original) : kind === 'view' ? viewKey(original) : original;
 
   const headers = new Headers({
@@ -213,6 +246,10 @@ async function serveMedia(request: Request, bucket: Bucket, kind: string, encode
     'x-content-type-options': 'nosniff',
   });
   const { searchParams } = new URL(request.url);
+  // A file without a converted copy can only be shown by sending the original.
+  if (!account.download && kind === 'original' && (searchParams.has('download') || (await bucket.head(viewKey(original))))) {
+    return json({ error: 'This account cannot download originals.' }, 403);
+  }
   // The page's second try, for browsers that refuse video/quicktime but can play the file.
   if (searchParams.has('as-mp4') && extension(key) === 'mov') headers.set('content-type', 'video/mp4');
   if (searchParams.has('download')) {

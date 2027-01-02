@@ -23,7 +23,7 @@ Needs [Node](https://nodejs.org) 22.18 or later, and ffmpeg (Windows:
 6. `npx wrangler secret put APP_PASSWORD`, with a long random password (12
    characters at least). Until it is set, the site refuses every request.
 
-Changing the password signs out every device. Keep the bucket itself private:
+Changing a password signs out every device that used it. Keep the bucket itself private:
 leave its `r2.dev` address and custom domains off.
 
 ## Or run the container
@@ -37,6 +37,7 @@ listens for HTTP on port 8080, stores nothing, and needs these variables:
 | `S3_ENDPOINT` | `https://<account id>.r2.cloudflarestorage.com` |
 | `S3_BUCKET` | Your bucket's name |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | From an R2 API token with **Object Read & Write**, limited to this bucket. **Object Read only** also works, but then tags cannot be saved |
+| `ACCOUNTS` | Optional: more passwords with fewer rights, see [Sharing](#sharing) |
 | `APP_TITLE` | Optional: the site's title, instead of "Photos" |
 
 ```
@@ -92,6 +93,41 @@ several chosen, only files that have all of them show.
 Tags belong to a file's path, so moving or renaming a file in the bucket loses
 them. Unlike the rest of `.viewer/`, `tags.json` cannot be made again: keep it if
 you clear that folder.
+
+## Sharing
+
+`APP_PASSWORD` is yours and allows everything. To let others in, set `ACCOUNTS`
+(on Cloudflare, `npx wrangler secret put ACCOUNTS`). Everyone uses the same
+address, and the password decides what they get. Each account is a name, a
+password and any roles, separated by `,`, with `;` between accounts:
+
+```
+ACCOUNTS=family,a-long-password,dl;friends,another-long-one,+shared,+trip,!secret
+```
+
+In a shell or a YAML file, put the whole value in single quotes.
+
+The name shows only in the server's log. A password needs 12 characters at
+least, is different for each account, and cannot contain `,` or `;`. Without any
+roles, an account sees every file and can change nothing.
+
+| Role | Meaning |
+| --- | --- |
+| `dl` | May download originals |
+| `edit` | May edit tags; not possible together with the two below |
+| `+shared` | Sees only files with this tag. With several, one of them is enough |
+| `!secret` | Never sees files with this tag, even if a `+` tag matches |
+
+The order of roles does not matter, nor do upper and lower case in tags. Tags
+that contain `,` or `;` cannot be used here. A mistake in `ACCOUNTS` stops the
+viewer with a message, rather than showing too much.
+
+- With only `!` tags, a new upload is visible until you tag it. Use a `+` tag
+  when that matters.
+- Without `dl`, there is no download button and the server sends converted
+  copies where they exist. Files without one, which includes ordinary H.264
+  videos, still have to be sent as they are to be shown. Someone determined can
+  save those, along with any location stored in them.
 
 ## Develop
 

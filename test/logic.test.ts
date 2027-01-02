@@ -4,9 +4,11 @@ import { rateLimit } from '../src/limit.ts';
 import { dateFromName, videoDate } from '../src/media.ts';
 import { dateTags } from '../src/mp4.ts';
 import { parseRange, resolveRange } from '../src/range.ts';
+import { maySee, readAccounts, SettingsError } from '../src/accounts.ts';
 import type { Bucket } from '../src/bucket.ts';
 import { changeTags, parseChange, readTags, TAGS_KEY } from '../src/tags.ts';
 import { createToken, MEDIA_SECONDS, passwordMatches, SESSION_SECONDS, tokenValid } from '../src/session.ts';
+import { handle } from '../src/worker.ts';
 
 test('byte ranges resolve to the exact bytes to send', () => {
   const resolve = (h: string, size = 1000) => {
@@ -118,4 +120,72 @@ test('saving tags keeps changes from other devices, and never replaces a damaged
   for (const bad of [null, {}, { keys: ['.viewer/thumb/a.mp4.jpg'], add: ['x'] }, { keys: ['a.mp4'], add: [' '] }, { keys: ['a.mp4'], add: 'x' }]) {
     assert.equal(parseChange(bad), undefined);
   }
+});
+
+test('each account gets only what it was given', async () => {
+  const files: Record<string, string> = {
+    'open.mp4': 'x', 'shared.mp4': 'x', 'both.mp4': 'x', 'caf\u00e9.jpg': 'x', '.viewer/view/shared.mp4.mp4': 'x', '.viewer/thumb/both.mp4.jpg': 'x',
+    [TAGS_KEY]: JSON.stringify({ 'shared.mp4': ['Shared'], 'both.mp4': ['secret', 'shared'], 'caf\u00e9.jpg': ['secret'] }),
+  };
+  // Like R2, finds a name in either Unicode form.
+  const find = (key: string) => files[key.normalize('NFC')];
+  const info = (key: string) => ({ key, size: 1, uploaded: new Date(0), etag: key, httpEtag: `"${key}"` });
+  const bucket = {
+    list: async ({ prefix }: { prefix?: string }) => ({ objects: prefix ? [] : Object.keys(files).filter((k) => !k.startsWith('.')).map(info), delimitedPrefixes: [], truncated: false }),
+    head: async (key: string) => (find(key) ? info(key) : null),
+    get: async (key: string) => (find(key) ? { etag: 'e', body: new Blob([find(key)!]).stream(), json: async () => JSON.parse(find(key)!) } : null),
+  } as unknown as Bucket;
+  const passwords = { guest: 'guest-password', friend: 'friend-password', family: 'family-password' };
+  const env = {
+    BUCKET: bucket, APP_PASSWORD: 'owner-password', LOGIN_LIMIT: { limit: async () => ({ success: true }) },
+    ACCOUNTS: `guest,${passwords.guest},+shared,!Secret;friend,${passwords.friend},!secret ; family,${passwords.family},dl`,
+  };
+  const as = async (password: string) => {
+    const login = await handle(new Request('http://x/api/login', { method: 'POST', body: JSON.stringify({ password }) }), env, 'ip');
+    const headers = { cookie: login.headers.get('set-cookie')!.split(';')[0]!, 'content-type': 'application/json' };
+    return (path: string, body?: string) => handle(new Request('http://x' + path, { headers, method: body ? 'POST' : 'GET', body }), env, 'ip');
+  };
+  const names = async (ask: Awaited<ReturnType<typeof as>>) =>
+    (await (await ask('/api/items')).json() as { items: { key: string }[] }).items.map((i) => i.key).sort();
+  const [guest, friend, family] = [await as(passwords.guest), await as(passwords.friend), await as(passwords.family)];
+
+  assert.deepEqual(await names(guest), ['shared.mp4']);
+  assert.deepEqual(await names(friend), ['open.mp4', 'shared.mp4']);
+  assert.equal((await names(family)).length, 4);
+
+  const status = async (ask: typeof guest, path: string) => (await ask(path)).status;
+  assert.equal(await status(guest, '/media/view/shared.mp4'), 200);
+  assert.equal(await status(guest, '/media/original/open.mp4'), 404);
+  assert.equal(await status(guest, '/media/thumb/both.mp4'), 404);
+  assert.equal(await status(family, '/media/thumb/both.mp4'), 200);
+  for (const hidden of ['caf%C3%A9.jpg', 'cafe%CC%81.jpg', 'x%2F..%2Fboth.mp4']) assert.equal(await status(friend, '/media/original/' + hidden), 404);
+
+  // Without "dl", originals only to show a file that has no converted copy.
+  assert.equal(await status(friend, '/media/original/open.mp4'), 200);
+  assert.equal(await status(friend, '/media/original/open.mp4?download'), 403);
+  assert.equal(await status(friend, '/media/original/shared.mp4'), 403);
+  assert.equal(await status(family, '/media/original/shared.mp4?download'), 200);
+  assert.equal((await family('/api/tags', '{"keys":["open.mp4"],"add":["x"]}')).status, 403);
+
+  // With the tags unreadable, a limited account gets an error, not everything.
+  files[TAGS_KEY] = '{"both';
+  await assert.rejects(friend('/api/items'));
+  assert.equal((await names(family)).length, 4);
+});
+
+test('doubtful account settings are refused, without quoting a password', () => {
+  const owner = 'owner-password';
+  const good = 'a,secret-password';
+  assert.equal(readAccounts(owner, undefined).length, 1);
+  assert.equal(readAccounts(owner, `${good};b,another-password,dl,edit;`).length, 3);
+  for (const bad of [
+    'a', ',secret-password', 'a,short', `a,${owner}`, `${good};b,secret-password`, `${good};a,another-password`, 'a;secret-password',
+    ...['d1', 'DL', 'dl,', 'shared', '+', '! ', '+shared,secret', 'edit,+shared'].map((roles) => `${good},${roles}`),
+  ]) {
+    assert.throws(() => readAccounts(owner, bad), (e: Error) => e instanceof SettingsError && !/secret-password|owner-password/.test(e.message), bad);
+  }
+
+  const sees = (roles: string, ...tags: string[]) => maySee(readAccounts(owner, `${good},${roles}`)[1]!, tags);
+  assert.deepEqual([sees('!x,+a,+b', 'a'), sees('!x,+a,+b', 'B', 'c'), sees('!x,+a,+b', 'a', 'x'), sees('!x,+a,+b')], [true, true, false, false]);
+  assert.deepEqual([sees('!x,!y'), sees('!x,!y', 'y'), sees('dl', 'x')], [true, false, true]);
 });

@@ -12,6 +12,9 @@ export interface TagChange {
   remove: string[];
 }
 
+/** R2 finds a file by either way of writing an accented letter, so tags must too. */
+export const tagKey = (key: string) => key.normalize('NFC');
+
 const strings = (value: unknown): string[] | undefined =>
   Array.isArray(value) && value.every((v) => typeof v === 'string') ? value : undefined;
 const cleanTag = (tag: string) => tag.normalize('NFC').replace(/\s+/g, ' ').trim();
@@ -31,7 +34,7 @@ export async function readTags(bucket: Bucket): Promise<{ tags: Map<string, stri
   if (!object) return { tags: new Map() };
   const file = await object.json<unknown>();
   if (!file || typeof file !== 'object' || !Object.values(file).every(strings)) throw new Error(`${TAGS_KEY} is damaged`);
-  return { tags: new Map(Object.entries(file as Record<string, string[]>)), etag: object.etag };
+  return { tags: new Map(Object.entries(file as Record<string, string[]>).map(([key, tags]) => [tagKey(key), tags])), etag: object.etag };
 }
 
 /** Each save only applies its own change, so two devices saving at once both count. False when it kept losing the race. */
@@ -39,7 +42,7 @@ export async function changeTags(bucket: Bucket, { keys, add, remove }: TagChang
   for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
     if (attempt) await new Promise((resolve) => setTimeout(resolve, pause * attempt * (1 + Math.random())));
     const { tags, etag } = await readTags(bucket);
-    for (const key of keys) {
+    for (const key of keys.map(tagKey)) {
       const left = new Set((tags.get(key) ?? []).filter((t) => !remove.includes(t)).concat(add));
       if (left.size) tags.set(key, [...left].sort());
       else tags.delete(key);
